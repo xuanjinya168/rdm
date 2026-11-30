@@ -11,6 +11,7 @@ mod session;
 mod shell;
 mod tasks;
 mod theme;
+mod updater;
 mod views;
 mod widgets;
 mod window;

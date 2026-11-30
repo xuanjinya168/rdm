@@ -42,6 +42,9 @@ pub struct AppSettings {
     /// 为 true 时，HLS 下载完成后用硬件编码器（GPU）重新编码为 mp4；
     /// 默认 false：仅无损封装（remux）。检测不到可用 GPU 时自动回退为封装。
     pub hls_transcode: bool,
+    /// 为 true 时，启动后静默检查 GitHub Releases 是否有新版本。
+    #[serde(default = "default_true")]
+    pub auto_check_update: bool,
     pub theme: String,
     /// 为 true 时，出站下载 / 解析请求会通过 `proxy_url` 转发。
     pub proxy_enabled: bool,
@@ -51,6 +54,10 @@ pub struct AppSettings {
     pub proxy_username: String,
     /// 代理认证的可选密码。
     pub proxy_password: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -64,6 +71,7 @@ impl Default for AppSettings {
             clipboard_monitoring: true,
             minimize_to_tray: true,
             hls_transcode: false,
+            auto_check_update: true,
             theme: "dark".to_string(),
             proxy_enabled: false,
             proxy_url: String::new(),
@@ -107,6 +115,7 @@ impl AppSettings {
             clipboard_monitoring: self.clipboard_monitoring,
             minimize_to_tray: self.minimize_to_tray,
             hls_transcode: self.hls_transcode,
+            auto_check_update: self.auto_check_update,
             theme: if matches!(self.theme.as_str(), "light" | "dark") {
                 self.theme.clone()
             } else {
@@ -186,6 +195,7 @@ impl AppSettings {
             clipboard_monitoring: boolean("clipboard_monitoring", true),
             minimize_to_tray: boolean("minimize_to_tray", true),
             hls_transcode: boolean("hls_transcode", false),
+            auto_check_update: boolean("auto_check_update", true),
             theme,
             proxy_enabled: boolean("proxy_enabled", false),
             proxy_url,
@@ -352,6 +362,7 @@ mod tests {
             clipboard_monitoring: false,
             minimize_to_tray: false,
             hls_transcode: false,
+            auto_check_update: true,
             theme: "unsupported".to_string(),
             proxy_enabled: false,
             proxy_url: "  ".to_string(),

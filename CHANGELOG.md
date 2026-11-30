@@ -2,6 +2,13 @@
 
 本项目的重要变更记录在此文件中。
 
+## 0.3.1（2026-11-30）
+
+### 新增
+
+- **Windows 安装版（Inno Setup）+ 便携版双产物发布**：新增 `packaging/windows/installer.iss` 与 `scripts/package-windows.ps1`，GitHub Release 同步产出 `rdm-vX.Y.Z-windows-x64-setup.exe`（默认免管理员用户级安装到 `%LOCALAPPDATA%\Programs\RDM`，自动创建桌面/开始菜单快捷方式与控制面板卸载项）及 `rdm-vX.Y.Z-windows-x64-portable.zip` + `SHA256SUMS.txt`。
+- **软件内检查更新与一键静默升级**：新增 `updater` 模块，支持启动后静默检查与「偏好设置 → 外观与更新」（或点击侧边栏底部版本号）手动检查更新，复用已配置代理，下载安装包前按 `SHA256SUMS.txt` 校验完整性，一键静默覆盖升级并自动重启新版本。
+
 ## 0.3.0（2026-11-30）
 
 ### 重大变更

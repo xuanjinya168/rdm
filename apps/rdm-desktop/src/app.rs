@@ -23,6 +23,7 @@ use crate::session::{self, wake_ui, RepaintHandle, Session};
 use crate::shell;
 use crate::tasks::{can_delete, matches_filter, merge_task_snapshots, TaskFilter};
 use crate::theme::{self, apply_theme, configure_fonts, ThemeMode, ThemePalette};
+use crate::updater::{self, Updater};
 use crate::widgets;
 use crate::window;
 
@@ -85,6 +86,7 @@ pub struct SettingsDraft {
     pub clipboard: bool,
     pub tray: bool,
     pub hls_transcode: bool,
+    pub auto_check_update: bool,
     pub theme: ThemeMode,
     pub proxy_enabled: bool,
     pub proxy_url: String,
@@ -106,6 +108,7 @@ impl SettingsDraft {
             clipboard: settings.clipboard_monitoring,
             tray: settings.minimize_to_tray,
             hls_transcode: settings.hls_transcode,
+            auto_check_update: settings.auto_check_update,
             theme: ThemeMode::from_setting(&settings.theme),
             proxy_enabled: settings.proxy_enabled,
             proxy_url: settings.proxy_url.clone(),
@@ -155,6 +158,7 @@ pub struct RdmApp {
     pub delete_targets: Vec<DownloadTask>,
     pub settings_draft: SettingsDraft,
     pub proxy_dirty: bool,
+    pub updater: Updater,
 
     pub toast: Option<(String, Instant)>,
     pub window_hidden_to_tray: bool,
@@ -214,6 +218,7 @@ impl RdmApp {
             delete_targets: Vec::new(),
             settings_draft,
             proxy_dirty: false,
+            updater: Updater::default(),
             toast: None,
             window_hidden_to_tray: false,
             quitting: false,
@@ -615,6 +620,7 @@ impl RdmApp {
             clipboard: self.settings_draft.clipboard,
             tray: self.settings_draft.tray,
             hls_transcode: self.settings_draft.hls_transcode,
+            auto_check_update: self.settings_draft.auto_check_update,
             theme: self.settings_draft.theme.as_str().to_string(),
             proxy_enabled: self.settings.proxy_enabled,
             proxy_url: self.settings.proxy_url.clone(),
@@ -683,6 +689,7 @@ impl RdmApp {
             clipboard: self.settings.clipboard_monitoring,
             tray: self.settings.minimize_to_tray,
             hls_transcode: self.settings.hls_transcode,
+            auto_check_update: self.settings.auto_check_update,
             theme: self.settings.theme.clone(),
             proxy_enabled: self.settings_draft.proxy_enabled,
             proxy_url: self.settings_draft.proxy_url.clone(),
@@ -832,6 +839,18 @@ impl RdmApp {
             } else {
                 format!("已加入 {ok} 项，失败 {failed} 项。")
             };
+        }
+    }
+
+    pub fn install_update(&mut self, installer: &Path) {
+        match updater::launch_installer(installer) {
+            Ok(()) => {
+                // 立即优雅关闭自身、落盘下载进度并释放单实例锁，让安装程序无缝替换并重启新版本。
+                self.begin_shutdown();
+            }
+            Err(error) => {
+                self.show_toast(format!("启动更新安装失败：{error:#}"));
+            }
         }
     }
 
@@ -1146,6 +1165,11 @@ impl eframe::App for RdmApp {
 
         self.poll_events(ctx);
         self.poll_clipboard();
+        self.updater.tick_auto_check(
+            self.settings.auto_check_update,
+            session::proxy_from(&self.settings),
+            ctx,
+        );
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.really_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1160,8 +1184,13 @@ impl eframe::App for RdmApp {
         let p = ThemePalette::from_mode(self.theme_mode);
         let (active_count, _) = self.active_summary();
 
-        // 有活跃下载、解析中、Toast 展示、工具探测中或开启剪贴板监控时保持适度低频唤醒。
-        if active_count > 0 || self.media_loading || self.toast.is_some() || self.quitting {
+        // 有活跃下载、解析中、更新中、Toast 展示、工具探测中或开启剪贴板监控时保持适度低频唤醒。
+        if active_count > 0
+            || self.media_loading
+            || self.updater.status().is_busy()
+            || self.toast.is_some()
+            || self.quitting
+        {
             ctx.request_repaint_after(Duration::from_millis(250));
         } else if self.manager.media_tools_status() == MediaToolsStatus::Probing {
             ctx.request_repaint_after(Duration::from_millis(500));

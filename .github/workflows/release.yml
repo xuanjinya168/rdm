@@ -1,6 +1,6 @@
 name: Release
 
-# 推送形如 v0.3.0 的 tag 时，在云端构建 Windows 可执行文件并发布 Release。
+# 推送形如 v0.3.1 的 tag 时，在云端构建 Windows 安装版、便携版并发布 GitHub Release。
 on:
   push:
     tags:
@@ -37,23 +37,34 @@ jobs:
           cargo test --all-targets
           cargo build --release
 
-      - name: Generate SHA-256 checksum
+      - name: Ensure Inno Setup is available
         shell: pwsh
         run: |
-          $exe = "apps/rdm-desktop/target/release/rdm-desktop.exe"
-          if (-not (Test-Path -LiteralPath $exe)) {
-            throw "Release executable not found: $exe"
+          $iscc = @(
+            (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path $_) }
+          if ($iscc.Count -eq 0) {
+            choco install innosetup -y --no-progress
           }
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
-          "$hash  rdm-desktop.exe" | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
+
+      - name: Package Windows installer & portable zip
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          pwsh -File scripts/package-windows.ps1 -SkipBuild -Version $ver -RequireInstaller
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          $setup = "dist/rdm-v$ver-windows-x64-setup.exe"
+          $portable = "dist/rdm-v$ver-windows-x64-portable.zip"
+          $sums = "dist/SHA256SUMS.txt"
           gh release create "${{ github.ref_name }}" `
             --title "RDM ${{ github.ref_name }}" `
-            --notes "RDM ${{ github.ref_name }} 的 Windows 可执行文件。" `
-            "apps/rdm-desktop/target/release/rdm-desktop.exe" `
-            SHA256SUMS.txt
+            --generate-notes `
+            "$setup" "$portable" "$sums"

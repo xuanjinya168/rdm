@@ -10,7 +10,7 @@ use eframe::egui::{
     StrokeKind, Vec2,
 };
 
-use crate::app::{Page, RdmApp, APP_VERSION};
+use crate::app::{Page, RdmApp, SettingsSection, APP_VERSION};
 use crate::format::format_speed;
 use crate::icons;
 use crate::theme::{font_bold, font_mono, ThemePalette, FONT_XS};
@@ -62,7 +62,11 @@ impl RdmApp {
             Stroke::new(1.0_f32, p.border_subtle),
         );
 
-        let (foot_rect, foot_resp) = ui.allocate_exact_size(Vec2::new(52.0, 30.0), Sense::hover());
+        let (foot_rect, foot_resp) = ui.allocate_exact_size(Vec2::new(52.0, 30.0), Sense::click());
+        if foot_resp.hovered() {
+            ui.painter()
+                .rect_filled(foot_rect, CornerRadius::same(7), p.bg_nav_hover);
+        }
         let dot_col = if active_count > 0 {
             p.info_text
         } else {
@@ -83,10 +87,16 @@ impl RdmApp {
             ver_galley,
             p.text_muted,
         );
-        foot_resp.on_hover_text(format!(
-            "下载引擎在线 · 本地桥 127.0.0.1:{}",
-            rdm_bridge::BRIDGE_PORT
-        ));
+        if foot_resp
+            .on_hover_text(format!(
+                "下载引擎在线 · 本地桥 127.0.0.1:{}（点击检查更新）",
+                rdm_bridge::BRIDGE_PORT
+            ))
+            .clicked()
+        {
+            self.settings_draft.section = SettingsSection::Appearance;
+            self.page = Page::Settings;
+        }
     }
 
     fn draw_rail_item(
@@ -149,20 +159,32 @@ impl RdmApp {
             galley,
             fg,
         );
-        if page == Page::Settings && self.proxy_dirty {
+        let has_update = page == Page::Settings && self.updater.has_new_version();
+        if has_update {
+            painter.circle_filled(
+                Pos2::new(rect.right() - 8.5, rect.top() + 8.5),
+                3.4,
+                p.success_text,
+            );
+        } else if page == Page::Settings && self.proxy_dirty {
             painter.circle_filled(
                 Pos2::new(rect.right() - 8.5, rect.top() + 8.5),
                 3.2,
                 p.warn_text,
             );
         }
-        let resp = if page == Page::Settings && self.proxy_dirty {
+        let resp = if has_update {
+            resp.on_hover_text("发现新版本，点击前往设置检查更新")
+        } else if page == Page::Settings && self.proxy_dirty {
             resp.on_hover_text("网络代理有未应用的草稿")
         } else {
             resp
         };
         if resp.clicked() {
             if page == Page::Settings {
+                if has_update {
+                    self.settings_draft.section = SettingsSection::Appearance;
+                }
                 self.open_settings_page();
             } else {
                 self.page = page;
