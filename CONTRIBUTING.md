@@ -1,13 +1,13 @@
 # Contributing
 
-RDM 是一个 Rust workspace，加上独立 workspace 里的 GPUI 桌面应用
+RDM 是一个 Rust workspace，加上独立 workspace 里的 eframe / egui 桌面应用
 （`apps/rdm-desktop/`）和 MV3 浏览器扩展。
 
 ## 环境
 
 - Rust stable（后端和桌面都用根目录 `rust-toolchain.toml`）
 - Node ≥ 18（浏览器扩展，以及版本号一致性检查）
-- Linux 上编译桌面端需要 Wayland/X11、Vulkan 和 FreeType 开发包
+- Linux 上编译桌面端需要 OpenGL / X11 或 Wayland 开发包
 
 ## 提交前必跑
 

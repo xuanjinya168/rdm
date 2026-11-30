@@ -49,6 +49,19 @@ struct MediaTools {
     hw_encoder: Option<String>,
 }
 
+/// 供界面展示的 HLS 后处理工具链就绪状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaToolsStatus {
+    /// 后台正在探测本机 ffmpeg 与硬件编码器。
+    Probing,
+    /// 未找到可用的 ffmpeg，HLS 下载将保留原始裸流。
+    MissingFfmpeg,
+    /// 已找到 ffmpeg，但未检测到可用 GPU 编码器（仅无损封装为 mp4）。
+    RemuxOnly,
+    /// 已找到 ffmpeg 与可用的 GPU 硬件编码器。
+    GpuReady(String),
+}
+
 /// 持有下载队列并在活跃数上限内调度工作的管理器。
 #[derive(Clone)]
 pub struct DownloadManager {
@@ -119,6 +132,18 @@ impl DownloadManager {
     /// 当前应用程序设置。
     pub fn settings(&self) -> AppSettings {
         self.inner.state().settings.clone()
+    }
+
+    /// 返回 HLS 后处理工具链（ffmpeg 与 GPU 编码器）的当前探测结果。
+    pub fn media_tools_status(&self) -> MediaToolsStatus {
+        let Some(tools) = self.inner.media.get() else {
+            return MediaToolsStatus::Probing;
+        };
+        match (&tools.ffmpeg, &tools.hw_encoder) {
+            (None, _) => MediaToolsStatus::MissingFfmpeg,
+            (Some(_), Some(encoder)) => MediaToolsStatus::GpuReady(encoder.clone()),
+            (Some(_), None) => MediaToolsStatus::RemuxOnly,
+        }
     }
 
     /// 排队一个新下载。

@@ -1,4 +1,4 @@
-//! 后台线程交给 GPUI 界面的事件。界面只在主线程里消费这份队列。
+//! 后台线程交给桌面界面的事件。界面只在主线程里消费这份队列。
 
 use rdm_bridge::BridgeCommand;
 use rdm_domain::DownloadTask;

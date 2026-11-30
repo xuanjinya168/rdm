@@ -2,14 +2,21 @@
 
 本项目的重要变更记录在此文件中。
 
-## 0.3.0（2026-10-16）
+## 0.3.0（2026-11-30）
 
-### 变更
+### 重大变更
 
-- 桌面界面从 Tauri 2 + Svelte 5 换成 Open GPUI 0.2。窗口直接调用 `DownloadManager`、媒体解析器和本地 HTTP 桥，不再经过 WebView 或 Tauri 命令。
-- 浏览器桥抽到 `crates/rdm-bridge`。协议保持 `127.0.0.1:43721` 上的 `GET /health`、`POST /downloads`、`POST /media-candidates`，并增加 `POST /activate`，供第二个进程把已有窗口带到前台。
-- 发布产物改为单个可执行文件。不再生成 MSI / NSIS 安装包。
-- HLS 转码使用可执行文件旁边的 `ffmpeg`，否则使用 `PATH` 上的 `ffmpeg`。
+- 桌面界面从 Tauri 2 + Svelte 5 / GPUI 迁移为原生 Rust 无边框窗口，基于 **eframe 0.31（egui / glow）** 与暖米白（Warm Studio Linen）/ 暖炭黑（Studio Obsidian）双主题。窗口直接调用 `DownloadManager`、媒体解析器和本地 HTTP 桥，不再经过 WebView 或 Tauri 命令。
+- Windows 可执行文件嵌入全新统一的暖陶土橙多分辨率品牌图标资源并启用 `windows_subsystem = "windows"`，支持 Windows 11 原生 DWM 圆角与系统托盘隐藏/恢复；浏览器扩展图标与仓库源 SVG 同步统一。
+- 浏览器桥抽到 `crates/rdm-bridge`，保持 `127.0.0.1:43721` 上的 `GET /health`、`POST /downloads`、`POST /media-candidates`，并增加 `POST /activate` 供单实例接管激活已有窗口。
+- 发布产物改为单个可执行文件（`rdm-desktop.exe` + `SHA256SUMS.txt`），不再生成 MSI / NSIS 安装包；HLS 转码优先使用可执行文件同目录的 `ffmpeg`，否则回退到 `PATH`。
+
+### 交互与视觉体验改进
+
+- **排版与语义色彩**：接入西文 `Segoe UI` + 中文 `Noto Sans SC`（回退 `Microsoft YaHei UI`）+ 独立中粗字族 + 等宽 `Cascadia Mono`；建立 1 对 1 语义色分工（陶土橙专用于品牌/主操作/重试，石板蓝专用于下载进行中与聚焦指示）。
+- **下载中心**：快速添加支持按 Enter 一步直下；剪贴板监控改为顶部礼貌建议条（不覆盖输入）；新增任务搜索、清理已完成记录、未知总大小（HLS / 分块流）的不确定进度条与已下字节展示、排队中直接暂停、行内就近操作按钮（暂停/重试/继续/目录）、任务详情弹窗与复制完整错误/链接；修复表头与任务行精确列宽对齐。
+- **媒体解析与扩展协作**：媒体解析页与浏览器嗅探弹窗均支持本次自定义保存目录，解析失败可一键直达网络代理设置；弹窗打开期间收到的新扩展请求自动排入顶栏「待确认」队列，避免覆盖编辑态。
+- **偏好设置与停机反馈**：自绘 Studio 圆角边框输入框与下拉选择器；下载与外观设置即改即存，网络代理采用独立草稿与显式应用；`rdm-service` 暴露 `MediaToolsStatus` 在设置页实时显示本机 `ffmpeg` 与 GPU 编码器就绪状态；删除弹窗列出具体文件名，退出停机时显示明确进度遮罩。
 
 ## 0.2.2（2026-06-25）
 

@@ -1,7 +1,7 @@
-# RDM
+# RDM (Rust Download Manager)
 
-RDM 是一个 Windows HTTP/HTTPS 多连接分段下载管理器，使用 **Rust** 编写。
-桌面界面是原生窗口，基于 **Open GPUI**。
+RDM（Rust Download Manager）是一个 Windows HTTP/HTTPS 多连接分段下载管理器，使用 **Rust** 编写。
+桌面界面是原生无边框窗口，基于 **eframe 0.31（egui）**。
 
 ## 功能
 
@@ -30,13 +30,13 @@ RDM 是一个 Windows HTTP/HTTPS 多连接分段下载管理器，使用 **Rust*
 │  ├─ rdm-resolver   X / Twitter、Instagram、Threads 媒体解析
 │  └─ rdm-bridge     浏览器扩展使用的本地 HTTP 桥
 └─ apps/
-   ├─ rdm-desktop    GPUI 桌面窗口（独立 workspace，直接调用下载引擎）
+   ├─ rdm-desktop    eframe / egui 原生桌面窗口（独立 workspace，直接调用下载引擎）
    └─ rdm-extension  浏览器扩展(MV3):拦截下载交给桌面端
 ```
 
 依赖方向：`domain ← storage ← http ← engine ← service ← rdm-desktop`，
 `rdm-bridge` 只依赖 `rdm-domain`。桌面进程在界面线程之外启动 tokio，
-再把进度和桥命令送进 GPUI。
+再把进度和桥命令通过事件队列送进 eframe 主循环。
 
 ## 构建与测试
 
@@ -52,7 +52,7 @@ cargo fmt --check
 
 ### 桌面应用
 
-需要 Rust stable。桌面 crate 不在根 workspace 里，避免后端测试编译 GPUI。
+需要 Rust stable。桌面 crate 不在根 workspace 里，避免后端测试编译 GUI 依赖。
 
 ```powershell
 cd apps/rdm-desktop

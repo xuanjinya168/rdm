@@ -31,7 +31,7 @@ pub fn can_start(task: &DownloadTask) -> bool {
 }
 
 pub fn can_pause(task: &DownloadTask) -> bool {
-    task.status.is_active()
+    is_queued_or_active(task.status)
 }
 
 pub fn can_delete(task: &DownloadTask) -> bool {
@@ -118,7 +118,7 @@ mod tests {
         assert!(!matches_filter(&queued, TaskFilter::Other));
 
         assert!(!can_start(&queued));
-        assert!(!can_pause(&queued));
+        assert!(can_pause(&queued));
         assert!(!can_delete(&queued));
         assert!(can_pause(&downloading));
         assert!(can_start(&paused));

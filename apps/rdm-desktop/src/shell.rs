@@ -1,4 +1,4 @@
-//! 窗口之外的桌面集成：单实例、托盘、目录选择、文件定位、通知和剪贴板。
+//! 窗口之外的桌面集成：单实例、托盘、目录选择、文件定位与通知。
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -11,6 +11,9 @@ use rdm_domain::config::app_data_dir;
 use rdm_domain::DownloadTask;
 
 use crate::events::AppEvent;
+use crate::session::{wake_ui, RepaintHandle};
+use crate::theme;
+use crate::window;
 
 /// 持有排他锁的进程继续启动。锁由进程退出时随文件句柄释放。
 /// 打不开锁文件时不阻止启动，避免数据目录异常把程序卡死。
@@ -137,27 +140,27 @@ fn reveal_path(path: &Path) {
     }
 }
 
-/// 安装系统托盘。失败只记日志，主窗口仍然可用。
-/// 图标对象泄漏到进程结束，避免托盘在函数返回时消失。
-pub fn install_tray(tx: Sender<AppEvent>) {
+/// 安装系统托盘。返回是否成功安装；失败只记日志，主窗口仍然可用。
+pub fn install_tray(tx: Sender<AppEvent>, repaint: RepaintHandle) -> bool {
     let menu = tray_icon::menu::Menu::new();
     let show = tray_icon::menu::MenuItem::with_id("show", "显示主窗口", true, None);
     let new_item = tray_icon::menu::MenuItem::with_id("new", "新建下载", true, None);
     let separator = tray_icon::menu::PredefinedMenuItem::separator();
-    let quit = tray_icon::menu::MenuItem::with_id("quit", "退出", true, None);
+    let quit = tray_icon::menu::MenuItem::with_id("quit", "退出 RDM", true, None);
     if let Err(error) = menu.append_items(&[&show, &new_item, &separator, &quit]) {
         log::warn!("托盘菜单创建失败：{error}");
-        return;
+        return false;
     }
     let icon = match tray_icon() {
         Ok(icon) => icon,
         Err(error) => {
             log::warn!("托盘图标创建失败：{error}");
-            return;
+            return false;
         }
     };
     let tray = match tray_icon::TrayIconBuilder::new()
         .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
         .with_tooltip("RDM 下载管理器")
         .with_icon(icon)
         .build()
@@ -165,7 +168,7 @@ pub fn install_tray(tx: Sender<AppEvent>) {
         Ok(tray) => tray,
         Err(error) => {
             log::warn!("托盘创建失败：{error}");
-            return;
+            return false;
         }
     };
     Box::leak(Box::new(tray));
@@ -173,8 +176,14 @@ pub fn install_tray(tx: Sender<AppEvent>) {
     std::thread::spawn(move || loop {
         while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
             let command = match event.id.as_ref() {
-                "show" => Some(AppEvent::Bridge(rdm_bridge::BridgeCommand::Activate)),
-                "new" => Some(AppEvent::NewDownload),
+                "show" => {
+                    window::restore_main_window();
+                    Some(AppEvent::Bridge(rdm_bridge::BridgeCommand::Activate))
+                }
+                "new" => {
+                    window::restore_main_window();
+                    Some(AppEvent::NewDownload)
+                }
                 "quit" => Some(AppEvent::Quit),
                 _ => None,
             };
@@ -182,38 +191,33 @@ pub fn install_tray(tx: Sender<AppEvent>) {
                 if tx.send(command).is_err() {
                     return;
                 }
+                wake_ui(&repaint);
             }
         }
-        if let Ok(tray_icon::TrayIconEvent::Click {
-            button: tray_icon::MouseButton::Left,
-            button_state: tray_icon::MouseButtonState::Up,
-            ..
-        }) = tray_icon::TrayIconEvent::receiver().try_recv()
-        {
-            if tx
-                .send(AppEvent::Bridge(rdm_bridge::BridgeCommand::Activate))
-                .is_err()
+        while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
+            if let tray_icon::TrayIconEvent::Click {
+                button: tray_icon::MouseButton::Left,
+                button_state: tray_icon::MouseButtonState::Up,
+                ..
+            } = event
             {
-                return;
+                window::restore_main_window();
+                if tx
+                    .send(AppEvent::Bridge(rdm_bridge::BridgeCommand::Activate))
+                    .is_err()
+                {
+                    return;
+                }
+                wake_ui(&repaint);
             }
         }
-        std::thread::sleep(Duration::from_millis(80));
+        std::thread::sleep(Duration::from_millis(60));
     });
+    true
 }
 
 fn tray_icon() -> Result<tray_icon::Icon, tray_icon::BadIcon> {
-    const SIZE: u32 = 32;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let edge = x < 2 || y < 2 || x + 2 >= SIZE || y + 2 >= SIZE;
-            let mark = (12..20).contains(&x) && (8..24).contains(&y);
-            if edge || mark {
-                rgba.extend_from_slice(&[0x5b, 0x74, 0xff, 0xff]);
-            } else {
-                rgba.extend_from_slice(&[0x17, 0x1a, 0x23, 0xff]);
-            }
-        }
-    }
-    tray_icon::Icon::from_rgba(rgba, SIZE, SIZE)
+    const SIZE: usize = 32;
+    let rgba = theme::build_brand_icon_rgba(SIZE);
+    tray_icon::Icon::from_rgba(rgba, SIZE as u32, SIZE as u32)
 }

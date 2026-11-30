@@ -1,10 +1,10 @@
 # RDM 桌面应用
 
-原生 Rust 窗口，界面用 [Open GPUI](https://docs.rs/open-gpui) 0.2 绘制。下载队列、媒体解析和浏览器桥都在同一个进程里，不再经过 WebView。
+原生 Rust 无边框窗口，界面用 [eframe 0.31](https://docs.rs/eframe/0.31)（`egui` + `glow`）绘制，采用暖米白 / 暖炭黑双主题与 68px 侧边图标栏。下载队列、媒体解析和浏览器桥都在同一个进程里，不再经过 WebView。
 
 ## 构建
 
-需要 Rust stable（见仓库根目录 `rust-toolchain.toml`）。Linux 上还需要 Wayland/X11、Vulkan 和 FreeType 的开发包。
+需要 Rust stable（见仓库根目录 `rust-toolchain.toml`）。
 
 ```powershell
 cd apps/rdm-desktop
@@ -20,7 +20,7 @@ cargo build --release
 # apps/rdm-desktop/target/release/rdm-desktop.exe
 ```
 
-这个 crate 自带空的 `[workspace]`，不加入根 workspace，这样后端 `cargo test` 不用编译 GPUI。它通过 path 依赖 `crates/` 里的领域层和下载引擎。
+这个 crate 自带空的 `[workspace]`，不加入根 workspace，这样后端 `cargo test` 不用编译 GUI 依赖。它通过 path 依赖 `crates/` 里的领域层和下载引擎。
 
 ## 运行
 
@@ -38,8 +38,9 @@ HLS 转码使用可执行文件旁边的 `ffmpeg` / `ffmpeg.exe`；找不到时�
 | 按键 | 作用 |
 |---|---|
 | Ctrl+N | 新建下载 |
-| Ctrl+1 | 下载列表 |
+| Ctrl+1 | 下载中心 |
 | Ctrl+2 | 媒体解析 |
+| Ctrl+3 / Ctrl+, | 偏好设置 |
 | Ctrl+Q | 退出 |
 | Esc | 关闭最上层对话框 |
 | Delete | 删除选中任务（输入框聚焦时不触发） |

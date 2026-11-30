@@ -1,0 +1,2001 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RDM (Rust Download Manager) v0.3 交互与 UI 改版预览</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+
+    /* =======================================================================
+       Norman 1-to-1 Semantic Palette — 对齐 game-accel-rs 暖米白 / 暖炭黑体系
+       - Terracotta (--c-cta): 仅用于品牌标志与主行动按钮 (CTA)
+       - Slate Blue (--c-info): 仅用于活跃下载进度、传输中状态胶囊
+       - Emerald (--c-ok): 仅用于已完成、引擎在线
+       - Amber (--c-warn): 仅用于暂停、取消、未保存提示
+       - Vermilion (--c-err): 仅用于失败、危险删除操作
+       ======================================================================= */
+    :root {
+      --page-bg: #E5E2DA;
+      --page-card: #FFFFFF;
+      --page-border: #D3CFC4;
+      --page-ink: #1B1A18;
+      --page-muted: #6F6A60;
+      --font-ui: "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", "Noto Sans SC", ui-monospace, monospace;
+    }
+
+    body[data-font="noto"] {
+      --font-ui: "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", "Noto Sans SC", ui-monospace, monospace;
+    }
+    body[data-font="segoe-yahei"] {
+      --font-ui: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", ui-monospace, monospace;
+    }
+    body[data-font="yahei"] {
+      --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "Consolas", "Cascadia Mono", "Microsoft YaHei UI", ui-monospace, monospace;
+    }
+
+    body[data-page-theme="dark"] {
+      --page-bg: #121210;
+      --page-card: #1D1D1B;
+      --page-border: #353430;
+      --page-ink: #F3F1EB;
+      --page-muted: #8B877E;
+    }
+
+    .studio-scope[data-theme="light"] {
+      --c-rail: #EDEAE1;
+      --c-canvas: #F6F4EE;
+      --c-surface: #FFFFFF;
+      --c-well: #EFECE4;
+      --c-hover: #E7E3D8;
+      --c-selected: #ECE8DD;
+      --c-border: #E7E4DB;
+      --c-border-strong: #D3CFC4;
+
+      --c-ink: #1B1A18;
+      --c-ink-2: #514E48;
+      --c-muted: #6F6A60;
+
+      --c-cta: #D97757;
+      --c-cta-hover: #E28263;
+      --c-cta-soft: #F9EBE4;
+      --c-cta-ink: #AD4828;
+
+      --c-info: #49637A;
+      --c-info-soft: #E5EDF4;
+      --c-info-ink: #365066;
+
+      --c-ok: #157A50;
+      --c-ok-soft: #E2F3EC;
+
+      --c-warn: #B4690E;
+      --c-warn-soft: #FDF1DC;
+
+      --c-err: #C43B37;
+      --c-err-soft: #FCEAE9;
+
+      --c-win-shadow: 0 22px 54px rgba(24, 22, 18, 0.14), 0 4px 14px rgba(24, 22, 18, 0.06);
+      --c-card-shadow: 0 1px 4px rgba(0, 0, 0, 0.03);
+      --c-scrim: rgba(24, 22, 18, 0.36);
+    }
+
+    .studio-scope[data-theme="dark"] {
+      --c-rail: #161615;
+      --c-canvas: #1D1D1B;
+      --c-surface: #262523;
+      --c-well: #181816;
+      --c-hover: #31302C;
+      --c-selected: #2E2D29;
+      --c-border: #353430;
+      --c-border-strong: #4A4842;
+
+      --c-ink: #F3F1EB;
+      --c-ink-2: #C4C0B7;
+      --c-muted: #8B877E;
+
+      --c-cta: #D97757;
+      --c-cta-hover: #E38466;
+      --c-cta-soft: #422B23;
+      --c-cta-ink: #F3A68C;
+
+      --c-info: #88A6C2;
+      --c-info-soft: #22303D;
+      --c-info-ink: #9AB7D1;
+
+      --c-ok: #47D195;
+      --c-ok-soft: #1B362B;
+
+      --c-warn: #F4B752;
+      --c-warn-soft: #3B2E18;
+
+      --c-err: #F07975;
+      --c-err-soft: #402020;
+
+      --c-win-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px #4A4842;
+      --c-card-shadow: none;
+      --c-scrim: rgba(0, 0, 0, 0.58);
+    }
+
+    body {
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      font-feature-settings: "tnum" 1, "cv05" 1;
+      background: var(--page-bg);
+      color: var(--page-ink);
+      min-height: 100vh;
+      padding: 18px 20px 44px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      transition: background 0.18s ease;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-feature-settings: inherit;
+      -webkit-font-smoothing: inherit;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+
+    /* ==================== PREVIEW CONTROL BAR ==================== */
+    .control-bar {
+      width: 1060px;
+      max-width: 100%;
+      background: var(--page-card);
+      border: 1px solid var(--page-border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ctrl-label {
+      color: var(--page-muted);
+      font-weight: 600;
+      margin-right: 2px;
+    }
+
+    .ctrl-btn {
+      border: 1px solid var(--page-border);
+      background: transparent;
+      color: var(--page-ink);
+      border-radius: 7px;
+      height: 27px;
+      padding: 0 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .ctrl-btn:hover { background: rgba(128, 124, 115, 0.12); }
+    .ctrl-btn.active {
+      background: #D97757;
+      border-color: #D97757;
+      color: #FFFFFF;
+    }
+
+    .legend-bar {
+      width: 1060px;
+      max-width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 11.5px;
+      color: var(--page-muted);
+      padding: 0 4px;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    /* ==================== APP WINDOW (1060 x 680) ==================== */
+    .app-window {
+      width: 1060px;
+      max-width: 100%;
+      height: 680px;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      position: relative;
+      background: var(--c-canvas);
+      color: var(--c-ink);
+      box-shadow: var(--c-win-shadow);
+      border: 1px solid var(--c-border-strong);
+      user-select: none;
+    }
+
+    /* 68px Icon Rail */
+    .icon-rail {
+      width: 68px;
+      flex-shrink: 0;
+      background: var(--c-rail);
+      border-right: 1px solid var(--c-border);
+      padding: 14px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .rail-top {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+    }
+
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: linear-gradient(180deg, #E38667 0%, #CC6848 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+      cursor: pointer;
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .brand-logo:hover { transform: translateY(-1px); filter: brightness(1.05); }
+
+    .rail-nav {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .rail-btn {
+      width: 52px;
+      height: 46px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--c-muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 11px;
+      cursor: pointer;
+      position: relative;
+      transition: background 0.12s, color 0.12s;
+    }
+    .rail-btn:hover { background: var(--c-hover); color: var(--c-ink-2); }
+    .rail-btn.active {
+      background: var(--c-surface);
+      color: var(--c-ink);
+      font-weight: 600;
+      box-shadow: var(--c-card-shadow);
+    }
+    .studio-scope[data-theme="dark"] .rail-btn.active {
+      border-color: var(--c-border);
+    }
+    .rail-dirty-dot {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--c-warn);
+      display: none;
+    }
+    .rail-dirty-dot.show { display: block; }
+
+    .rail-bottom {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .rail-divider { width: 28px; height: 1px; background: var(--c-border); }
+    .rail-foot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      color: var(--c-muted);
+    }
+    .engine-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: var(--c-ok);
+    }
+    .engine-dot.busy { background: var(--c-info); }
+
+    /* Right Workspace */
+    .stage {
+      flex: 1;
+      min-width: 0;
+      padding: 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+
+    /* 28px Frameless Studio Topbar */
+    .topbar {
+      height: 28px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .view-title {
+      font-size: 16.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--c-ink);
+    }
+
+    .port-badge {
+      height: 22px;
+      padding: 0 9px;
+      border-radius: 6px;
+      background: var(--c-well);
+      color: var(--c-muted);
+      font-size: 11.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .port-badge:hover { background: var(--c-hover); border-color: var(--c-border-strong); color: var(--c-ink-2); }
+    .port-badge .mini-dot { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--c-ok); }
+
+    .status-pill {
+      height: 24px;
+      padding: 0 11px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--c-border);
+      background: var(--c-surface);
+      color: var(--c-ink-2);
+    }
+    .status-pill.transfer {
+      background: var(--c-info-soft);
+      border-color: var(--c-info);
+      color: var(--c-info-ink);
+    }
+    .status-pill.queue-alert {
+      background: var(--c-warn-soft);
+      border-color: var(--c-warn);
+      color: var(--c-warn);
+      cursor: pointer;
+    }
+    .status-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+    .win-btn {
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--c-ink-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .win-btn:hover { background: var(--c-well); }
+    .win-btn.close:hover { background: var(--c-err-soft); color: var(--c-err); }
+
+    /* Shared Bento Cards & Controls */
+    .page-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .page-body.hidden { display: none; }
+
+    .bento-card {
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-radius: 14px;
+      padding: 14px 18px;
+      box-shadow: var(--c-card-shadow);
+    }
+    .bento-card.flex-fill {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .row-center {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .text-input {
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--c-border);
+      background: var(--c-well);
+      color: var(--c-ink);
+      font-size: 13px;
+      outline: none;
+      width: 100%;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .studio-scope[data-theme="light"] .text-input { background: #FFFFFF; }
+    .text-input:focus { border-color: var(--c-cta); }
+    .text-input::placeholder { color: var(--c-muted); }
+
+    .btn {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--c-border);
+      background: var(--c-surface);
+      color: var(--c-ink);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+    }
+    .btn:hover:not(:disabled) { background: var(--c-hover); border-color: var(--c-border-strong); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--c-cta);
+      border-color: var(--c-cta);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--c-cta-hover); border-color: var(--c-cta-hover); }
+    .btn-danger {
+      background: var(--c-err);
+      border-color: var(--c-err);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+    .btn-danger:hover:not(:disabled) { filter: brightness(1.06); }
+
+    .chip-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      border: 1px solid var(--c-border);
+      background: var(--c-surface);
+      color: var(--c-ink-2);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .chip-btn:hover:not(:disabled) { background: var(--c-hover); border-color: var(--c-border-strong); color: var(--c-ink); }
+    .chip-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .chip-btn.danger { color: var(--c-err); }
+    .chip-btn.danger:hover:not(:disabled) { background: var(--c-err-soft); border-color: var(--c-err); }
+
+    /* Polite Clipboard Suggestion Bar (UX-02) */
+    .clip-banner {
+      margin-top: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--c-info-soft);
+      border: 1px solid var(--c-info);
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--c-info-ink);
+    }
+    .clip-banner.show { display: flex; }
+    .clip-url {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Segmented Control */
+    .segmented {
+      display: inline-flex;
+      background: var(--c-well);
+      padding: 2.5px;
+      border-radius: 8px;
+      gap: 2px;
+    }
+    .seg-item {
+      height: 25px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--c-muted);
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s, color 0.12s;
+    }
+    .seg-item:hover:not(.active) { background: var(--c-hover); color: var(--c-ink-2); }
+    .seg-item.active {
+      background: var(--c-surface);
+      color: var(--c-ink);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    .studio-scope[data-theme="dark"] .seg-item.active {
+      border-color: var(--c-border);
+      box-shadow: none;
+    }
+
+    .hairline { height: 1px; background: var(--c-border); width: 100%; flex-shrink: 0; }
+
+    /* Task Table */
+    .task-head, .task-row {
+      display: grid;
+      grid-template-columns: 28px minmax(190px, 1fr) 86px 76px 132px 86px 72px 82px;
+      align-items: center;
+      gap: 8px;
+      padding: 0 6px;
+    }
+    .task-head {
+      height: 30px;
+      font-size: 11px;
+      color: var(--c-muted);
+      flex-shrink: 0;
+    }
+    .task-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    .task-row {
+      min-height: 46px;
+      padding-top: 6px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--c-border);
+      border-radius: 8px;
+      position: relative;
+      cursor: default;
+      transition: background 0.1s;
+    }
+    .task-row:hover { background: var(--c-hover); }
+    .task-row.focused {
+      background: var(--c-selected);
+      box-shadow: inset 2.5px 0 0 var(--c-info);
+    }
+    .task-name {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.35;
+      letter-spacing: -0.005em;
+      color: var(--c-ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-sub {
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: var(--c-muted);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-err {
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: var(--c-err);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: help;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 21px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .pill-info { background: var(--c-info-soft); color: var(--c-info-ink); }
+    .pill-ok { background: var(--c-ok-soft); color: var(--c-ok); }
+    .pill-warn { background: var(--c-warn-soft); color: var(--c-warn); }
+    .pill-err { background: var(--c-err-soft); color: var(--c-err); }
+    .pill-muted { background: var(--c-well); color: var(--c-muted); }
+
+    /* Progress Bar + Indeterminate Animation (UX-01) */
+    .prog-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .prog-track {
+      flex: 1;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--c-well);
+      overflow: hidden;
+      position: relative;
+    }
+    .prog-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: var(--c-info);
+      transition: width 0.25s ease;
+    }
+    .prog-fill.ok { background: var(--c-ok); }
+    .prog-fill.warn { background: var(--c-warn); }
+    .prog-fill.err { background: var(--c-err); }
+    .prog-fill.indeterminate {
+      width: 38%;
+      position: absolute;
+      left: 0;
+      animation: flowBar 1.3s ease-in-out infinite;
+    }
+    @keyframes flowBar {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(270%); }
+    }
+    .prog-pct {
+      width: 32px;
+      text-align: right;
+      font-size: 11px;
+      color: var(--c-muted);
+    }
+
+    /* Inline Hover Row Actions (UX-10) */
+    .row-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 4px;
+      opacity: 0.72;
+      transition: opacity 0.12s;
+    }
+    .task-row:hover .row-actions, .task-row.focused .row-actions { opacity: 1; }
+    .row-act-btn {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid var(--c-border);
+      background: var(--c-surface);
+      color: var(--c-ink-2);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .row-act-btn:hover { background: var(--c-well); border-color: var(--c-border-strong); color: var(--c-ink); }
+    .row-act-btn.retry { color: var(--c-cta-ink); border-color: var(--c-cta); background: var(--c-cta-soft); }
+
+    /* Media Resolver */
+    .media-item {
+      background: var(--c-well);
+      border: 1px solid var(--c-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* Settings */
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 0;
+    }
+    .setting-meta { display: flex; flex-direction: column; gap: 2px; }
+    .setting-title { font-size: 13px; font-weight: 600; color: var(--c-ink); display: flex; align-items: center; gap: 8px; }
+    .setting-desc { font-size: 11.5px; color: var(--c-muted); }
+
+    .select-input {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--c-border);
+      background: var(--c-well);
+      color: var(--c-ink);
+      font-size: 12.5px;
+      outline: none;
+      min-width: 175px;
+    }
+    .studio-scope[data-theme="light"] .select-input { background: #FFFFFF; }
+
+    .switch {
+      width: 38px;
+      height: 20px;
+      border-radius: 10px;
+      border: 1px solid var(--c-border);
+      background: var(--c-well);
+      position: relative;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .switch.on { background: var(--c-cta); border-color: var(--c-cta); }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--c-surface);
+      transition: transform 0.15s;
+    }
+    .switch.on::after { transform: translateX(18px); background: #FFFFFF; }
+
+    /* Context Menu */
+    .ctx-menu {
+      position: absolute;
+      min-width: 168px;
+      background: var(--c-surface);
+      border: 1px solid var(--c-border-strong);
+      border-radius: 10px;
+      padding: 5px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .ctx-menu.show { display: flex; }
+    .ctx-item {
+      border: none;
+      background: transparent;
+      color: var(--c-ink);
+      text-align: left;
+      font-size: 12px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .ctx-item:hover { background: var(--c-hover); }
+    .ctx-item.danger { color: var(--c-err); }
+    .ctx-item.danger:hover { background: var(--c-err-soft); }
+    .ctx-sep { height: 1px; background: var(--c-border); margin: 3px 6px; }
+
+    /* Modals */
+    .modal-scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--c-scrim);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      padding: 20px;
+    }
+    .modal-scrim.show { display: flex; }
+    .modal-card {
+      background: var(--c-surface);
+      border: 1px solid var(--c-border-strong);
+      border-radius: 14px;
+      padding: 18px 20px;
+      width: 520px;
+      max-width: 100%;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-title { font-size: 16px; font-weight: 600; color: var(--c-ink); }
+    .field-lbl { font-size: 12px; color: var(--c-ink-2); margin-bottom: 4px; display: block; }
+
+    /* Toast */
+    .toast {
+      position: absolute;
+      left: 50%;
+      bottom: 20px;
+      transform: translate(-50%, 10px);
+      background: var(--c-surface);
+      border: 1px solid var(--c-border-strong);
+      border-radius: 17px;
+      height: 34px;
+      padding: 0 15px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--c-ink);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s, transform 0.16s;
+      z-index: 80;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast .t-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c-ok); }
+
+    /* Quitting Banner (UX-13) */
+    .quit-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--c-scrim);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 90;
+    }
+    .quit-overlay.show { display: flex; }
+    .quit-pill {
+      background: var(--c-surface);
+      border: 1px solid var(--c-border-strong);
+      border-radius: 12px;
+      padding: 14px 22px;
+      font-size: 13px;
+      color: var(--c-ink);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.26);
+    }
+
+    input[type="checkbox"] { accent-color: var(--c-info); cursor: pointer; }
+  </style>
+</head>
+<body data-page-theme="light" data-font="noto">
+
+  <!-- ==================== 顶部交互沙盒控制栏 ==================== -->
+  <div class="control-bar">
+    <div class="control-group">
+      <span class="ctrl-label">UX 场景模拟：</span>
+      <button class="ctrl-btn" onclick="simClipboard()">模拟剪贴板链接 (UX-02)</button>
+      <button class="ctrl-btn" onclick="simBridgeDownload()">模拟扩展拦截 (UX-09 排队)</button>
+      <button class="ctrl-btn" onclick="openSniffedModal()">模拟批量嗅探 (UX-12)</button>
+      <button class="ctrl-btn" onclick="cycleFfmpeg()">切换 ffmpeg 状态 (UX-07)</button>
+      <button class="ctrl-btn" onclick="simQuitting()">优雅退出提示 (UX-13)</button>
+    </div>
+    <div class="control-group">
+      <span class="ctrl-label">字体：</span>
+      <button class="ctrl-btn active" id="fontNoto" onclick="setFontPreset('noto')">Segoe + 思源黑体</button>
+      <button class="ctrl-btn" id="fontSegoeYahei" onclick="setFontPreset('segoe-yahei')">Segoe + 微软雅黑</button>
+      <button class="ctrl-btn" id="fontYahei" onclick="setFontPreset('yahei')">纯微软雅黑</button>
+      <button class="ctrl-btn active" id="btnQuickDirect" onclick="toggleQuickMode()">快速添加：一步直下 (UX-08)</button>
+      <button class="ctrl-btn" id="btnTheme" onclick="toggleTheme()">浅色 · 暖米白</button>
+    </div>
+  </div>
+
+  <!-- Norman 1-to-1 语义色图例 -->
+  <div class="legend-bar">
+    <span><strong>Norman 1-to-1 语义色（UX-06）：</strong></span>
+    <span class="legend-item"><span class="legend-dot" style="background:#D97757"></span>陶土橙 = 仅主操作 CTA / 品牌</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#49637A"></span>灰蓝 = 仅活跃传输 / 进度</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#157A50"></span>翡翠绿 = 仅已完成 / 在线</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#B4690E"></span>琥珀黄 = 仅暂停 / 未保存</span>
+    <span class="legend-item"><span class="legend-dot" style="background:#C43B37"></span>朱红 = 仅失败 / 危险删除</span>
+  </div>
+
+  <!-- ==================== RDM 桌面端主窗口 (1060 x 680) ==================== -->
+  <div id="studioRoot" class="studio-scope" data-theme="light">
+    <div class="app-window" id="appWindow" onclick="hideCtxMenu()">
+
+      <!-- 68px 图标侧边栏 -->
+      <aside class="icon-rail">
+        <div class="rail-top">
+          <div class="brand-logo" title="RDM v0.3.0 · Rust Download Manager" onclick="toast('RDM v0.3.0 · 下载引擎运行中')">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="4" x2="12" y2="15"></line>
+              <polyline points="7 11 12 16 17 11"></polyline>
+              <line x1="6" y1="20" x2="18" y2="20"></line>
+            </svg>
+          </div>
+
+          <nav class="rail-nav">
+            <button class="rail-btn active" data-page="downloads" onclick="setPage('downloads')">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="15"></line>
+                <polyline points="7.5 11 12 15.5 16.5 11"></polyline>
+                <line x1="5.5" y1="19.5" x2="18.5" y2="19.5"></line>
+              </svg>
+              <span>下载</span>
+            </button>
+            <button class="rail-btn" data-page="media" onclick="setPage('media')">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round">
+                <rect x="3.5" y="5.5" width="17" height="13" rx="2.5"></rect>
+                <polygon points="10,9 15.5,12 10,15" fill="currentColor" stroke="none"></polygon>
+              </svg>
+              <span>解析</span>
+            </button>
+            <button class="rail-btn" data-page="settings" onclick="setPage('settings')">
+              <span class="rail-dirty-dot" id="settingsDirtyDot" title="代理文本有未保存更改"></span>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+                <line x1="5" y1="8" x2="19" y2="8"></line><circle cx="9.5" cy="8" r="2" fill="currentColor"></circle>
+                <line x1="5" y1="12.5" x2="19" y2="12.5"></line><circle cx="15" cy="12.5" r="2" fill="currentColor"></circle>
+                <line x1="5" y1="17" x2="19" y2="17"></line><circle cx="11" cy="17" r="2" fill="currentColor"></circle>
+              </svg>
+              <span>设置</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="rail-bottom">
+          <div class="rail-divider"></div>
+          <div class="rail-foot" title="下载引擎在线 · 本地桥 127.0.0.1:43721">
+            <span class="engine-dot busy" id="railEngineDot"></span>
+            <span class="mono">v0.3.0</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 右侧工作台 -->
+      <div class="stage">
+        <!-- 28px 无边框顶栏 -->
+        <header class="topbar">
+          <div class="topbar-left">
+            <span class="view-title" id="topTitle">下载中心</span>
+            <span class="port-badge mono" title="浏览器扩展本地桥在线，点击复制地址" onclick="toast('已复制 http://127.0.0.1:43721')">
+              <span class="mini-dot"></span>127.0.0.1:43721
+            </span>
+          </div>
+          <div class="topbar-right">
+            <span class="status-pill queue-alert" id="pendingBridgePill" style="display:none" onclick="consumeNextBridge()" title="点击处理下一条浏览器待确认请求">
+              <span class="dot"></span><span id="pendingBridgeTxt">待确认 1 条</span>
+            </span>
+            <span class="status-pill transfer" id="globalSpeedPill">
+              <span class="dot"></span><span class="mono" id="globalSpeedTxt">下载中 2 · 34.6 MB/s</span>
+            </span>
+            <button class="win-btn" onclick="toggleTheme()" title="一键切换亮暗主题">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+              </svg>
+            </button>
+            <button class="win-btn" title="最小化" onclick="toast('最小化窗口')">
+              <svg width="11" height="11" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
+            </button>
+            <button class="win-btn" title="最大化 / 还原" onclick="toast('切换最大化状态')">
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><rect x="2" y="2" width="8" height="8" stroke="currentColor" stroke-width="1.3"/></svg>
+            </button>
+            <button class="win-btn close" title="最小化到系统托盘" onclick="toast('已隐藏至系统托盘，后台下载继续')">
+              <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.3"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- ==================== 1. 下载中心页 ==================== -->
+        <section class="page-body" id="pageDownloads">
+          <!-- 快速添加卡片 -->
+          <div class="bento-card" style="padding:12px 16px;">
+            <div class="row-center">
+              <input id="quickUrlInput" class="text-input" placeholder="粘贴 HTTP / HTTPS 链接，按 Enter 直接开始下载…" onkeydown="if(event.key==='Enter') handleQuickAdd()" />
+              <button class="btn btn-primary" onclick="handleQuickAdd()" id="quickAddBtn">添加</button>
+              <button class="btn" onclick="openAddModal()" title="自定义目录、连接数与 SHA-256 (Ctrl+N)">新建…</button>
+            </div>
+            <!-- 礼貌剪贴板提示条 (UX-02)：绝不覆盖正在输入的内容 -->
+            <div class="clip-banner" id="clipBanner">
+              <span class="clip-url mono" id="clipBannerText"></span>
+              <div class="row-center" style="gap:6px;flex-shrink:0;">
+                <button class="chip-btn" onclick="applyClipboard(false)">填入</button>
+                <button class="btn btn-primary" style="height:26px;padding:0 10px;" onclick="applyClipboard(true)">直接下载</button>
+                <button class="chip-btn" onclick="dismissClipboard()">忽略</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 任务表 Bento 卡片 -->
+          <div class="bento-card flex-fill" style="padding:14px 16px 10px;gap:8px;">
+            <div class="row-between">
+              <div class="row-center" style="gap:10px;">
+                <strong style="font-size:14px;">下载任务</strong>
+                <span style="font-size:12px;color:var(--c-muted);" id="taskSubLabel">7 个项目</span>
+              </div>
+              <div class="row-center" style="gap:6px;">
+                <input id="taskSearch" class="text-input" style="width:170px;height:26px;font-size:12px;" placeholder="搜索文件名…" oninput="renderTasks()" />
+                <button class="chip-btn" id="tbStart" onclick="batchStart()">开始</button>
+                <button class="chip-btn" id="tbPause" onclick="batchPause()">暂停</button>
+                <button class="chip-btn" id="tbReveal" onclick="revealFocused()">打开目录</button>
+                <button class="chip-btn" id="tbClearDone" onclick="clearCompleted()" title="仅清理已完成记录，保留本地文件">清理已完成</button>
+                <button class="chip-btn danger" id="tbDelete" onclick="openDeleteModal()">删除</button>
+              </div>
+            </div>
+
+            <div class="row-between">
+              <div class="segmented" id="filterSeg">
+                <button class="seg-item active" data-filter="all" onclick="setFilter('all')">全部 7</button>
+                <button class="seg-item" data-filter="active" onclick="setFilter('active')">进行中 3</button>
+                <button class="seg-item" data-filter="completed" onclick="setFilter('completed')">已完成 2</button>
+                <button class="seg-item" data-filter="other" onclick="setFilter('other')">其他 2</button>
+              </div>
+              <span style="font-size:11px;color:var(--c-muted);">双击定位文件 · 右键更多操作与属性详情</span>
+            </div>
+
+            <div class="hairline"></div>
+
+            <div class="task-head">
+              <div style="text-align:center;"><input type="checkbox" id="checkAll" onchange="toggleSelectAll(this.checked)" /></div>
+              <div>文件</div>
+              <div>大小</div>
+              <div>状态</div>
+              <div>进度</div>
+              <div>速度</div>
+              <div>剩余</div>
+              <div style="text-align:right;">快捷操作</div>
+            </div>
+
+            <div class="hairline"></div>
+
+            <div class="task-scroll" id="taskList"></div>
+          </div>
+        </section>
+
+        <!-- ==================== 2. 媒体解析页 ==================== -->
+        <section class="page-body hidden" id="pageMedia">
+          <div class="bento-card" style="padding:12px 16px;">
+            <div class="row-center">
+              <input id="mediaUrlInput" class="text-input" value="https://x.com/rustlang/status/2026113001" placeholder="粘贴 X / Twitter、Instagram 或 Threads 帖子地址…" />
+              <button class="btn btn-primary" onclick="simResolveSuccess()">解析</button>
+              <button class="btn" onclick="simResolveProxyErr()">模拟代理超时</button>
+            </div>
+            <div id="mediaFeedback" class="row-between" style="margin-top:8px;font-size:12px;color:var(--c-ok);">
+              <span>解析成功，找到 3 个媒体文件。</span>
+            </div>
+          </div>
+
+          <div class="bento-card flex-fill" style="gap:10px;">
+            <div class="row-between">
+              <div class="row-center">
+                <strong style="font-size:14px;">解析结果</strong>
+                <span class="pill pill-info">3 个媒体</span>
+                <span style="font-size:12px;color:var(--c-muted);">Rust 1.99 Release Highlights</span>
+              </div>
+              <button class="btn btn-primary" onclick="queueAllMedia()">全部下载</button>
+            </div>
+            <!-- 批次保存目录 (UX-12) -->
+            <div class="row-center" style="font-size:12px;color:var(--c-muted);">
+              <span style="white-space:nowrap;">本次保存目录：</span>
+              <input class="text-input mono" id="mediaSaveDir" style="height:28px;font-size:12px;max-width:440px;" value="D:\Downloads\X-Media" />
+              <button class="chip-btn" onclick="toast('已打开系统文件夹选择器')">浏览…</button>
+            </div>
+            <div class="hairline"></div>
+            <div class="task-scroll" style="display:flex;flex-direction:column;gap:8px;" id="mediaList"></div>
+          </div>
+        </section>
+
+        <!-- ==================== 3. 偏好设置页 ==================== -->
+        <section class="page-body hidden" id="pageSettings">
+          <div class="row-between">
+            <div class="segmented" id="settingsSeg">
+              <button class="seg-item active" data-sec="downloads" onclick="setSettingsSec('downloads')">下载设置</button>
+              <button class="seg-item" data-sec="network" onclick="setSettingsSec('network')">网络代理</button>
+              <button class="seg-item" data-sec="appearance" onclick="setSettingsSec('appearance')">外观与扩展</button>
+            </div>
+            <span class="pill pill-ok" id="autoSaveBadge">开关与下拉即改即存</span>
+          </div>
+
+          <div class="bento-card flex-fill" style="overflow-y:auto;">
+            <!-- 下载设置 -->
+            <div id="secDownloads">
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">默认下载目录</span>
+                  <span class="setting-desc">新任务默认保存路径，选定目录后自动生效</span>
+                </div>
+                <div class="row-center">
+                  <input class="text-input mono" style="width:270px;height:30px;font-size:12px;" value="D:\Downloads" onchange="markInstantSaved()" />
+                  <button class="btn" style="height:30px;" onclick="markInstantSaved('已更新默认目录并保存')">浏览…</button>
+                </div>
+              </div>
+              <div class="hairline"></div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">同时下载数量</span>
+                  <span class="setting-desc">并发执行的最大活跃任务数</span>
+                </div>
+                <select class="select-input" onchange="markInstantSaved()">
+                  <option>1 个任务</option><option>2 个任务</option><option selected>3 个任务（推荐）</option><option>5 个任务</option><option>8 个任务</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">默认并发连接</span>
+                  <span class="setting-desc">单任务默认分段连接数</span>
+                </div>
+                <select class="select-input" onchange="markInstantSaved()">
+                  <option>4 个连接</option><option selected>8 个连接（推荐）</option><option>16 个连接</option><option>32 个连接</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">全局下载限速</span>
+                  <span class="setting-desc">所有活动任务共享的带宽上限</span>
+                </div>
+                <select class="select-input" onchange="markInstantSaved()">
+                  <option selected>不限速</option><option>5 MB/s</option><option>10 MB/s</option><option>20 MB/s</option>
+                </select>
+              </div>
+              <div class="hairline"></div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">剪贴板监控（礼貌提示模式）</span>
+                  <span class="setting-desc">检测到新复制的链接时弹出非侵入提示条，绝不覆盖正在输入的文本</span>
+                </div>
+                <div class="switch on" onclick="toggleSwitch(this)"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">最小化到系统托盘</span>
+                  <span class="setting-desc">关闭主窗口后继续在后台运行下载任务与本地桥</span>
+                </div>
+                <div class="switch on" onclick="toggleSwitch(this)"></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">
+                    流媒体下载后转码（GPU）
+                    <span class="pill pill-warn" id="ffmpegStatusPill">未检测到 ffmpeg（保留原流）</span>
+                  </span>
+                  <span class="setting-desc" id="ffmpegStatusDesc">请将 ffmpeg.exe 置于程序同目录或系统 PATH 后重启启用</span>
+                </div>
+                <div class="switch" id="hlsSwitch" onclick="toggleSwitch(this)"></div>
+              </div>
+            </div>
+
+            <!-- 网络代理 (UX-04: 文本草稿切页不丢，带显式脏状态) -->
+            <div id="secNetwork" style="display:none;">
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">启用代理</span>
+                  <span class="setting-desc">文件下载与 X / Instagram / Threads 媒体解析共用此代理</span>
+                </div>
+                <div class="switch on" onclick="toggleSwitch(this)"></div>
+              </div>
+              <div class="hairline"></div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">代理地址</span>
+                  <span class="setting-desc">支持 http://、https:// 或 socks5://</span>
+                </div>
+                <input class="text-input mono" id="proxyUrlField" style="width:280px;" value="http://127.0.0.1:2080" oninput="markProxyDirty()" />
+              </div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">用户名 / 密码（可选）</span>
+                  <span class="setting-desc">修改文本后切去其他页面不会丢失草稿</span>
+                </div>
+                <div class="row-center">
+                  <input class="text-input" id="proxyUserField" style="width:130px;" placeholder="用户名" oninput="markProxyDirty()" />
+                  <input class="text-input" id="proxyPassField" type="password" style="width:142px;" placeholder="密码" oninput="markProxyDirty()" />
+                </div>
+              </div>
+              <div class="hairline" style="margin:8px 0;"></div>
+              <div class="row-between">
+                <span style="font-size:12px;color:var(--c-muted);" id="proxyDirtyMsg">代理配置已同步</span>
+                <div class="row-center">
+                  <button class="btn" id="proxyResetBtn" style="height:28px;" disabled onclick="resetProxyDraft()">还原</button>
+                  <button class="btn btn-primary" id="proxyApplyBtn" style="height:28px;" disabled onclick="applyProxyDraft()">应用代理配置</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 外观与浏览器扩展 -->
+            <div id="secAppearance" style="display:none;">
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">界面主题（即改即存）</span>
+                  <span class="setting-desc">暖米白 / 暖炭黑双主题，切换立刻落盘，不再出现「视觉已变但重启还原」</span>
+                </div>
+                <div class="segmented">
+                  <button class="seg-item active" id="themeOptLight" onclick="setTheme('light', true)">暖米白 · 亮色</button>
+                  <button class="seg-item" id="themeOptDark" onclick="setTheme('dark', true)">暖炭黑 · 暗色</button>
+                </div>
+              </div>
+              <div class="hairline"></div>
+              <div class="setting-row">
+                <div class="setting-meta">
+                  <span class="setting-title">浏览器扩展（MV3）<span class="pill pill-ok">本地桥监听中</span></span>
+                  <span class="setting-desc">在 Chrome / Edge 扩展页开启开发者模式，加载 <span class="mono">apps/rdm-extension/</span> 即可自动拦截与嗅探媒体</span>
+                </div>
+                <button class="btn" style="height:30px;" onclick="toast('已复制扩展目录路径')">复制扩展路径</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 右键菜单 -->
+        <div class="ctx-menu" id="ctxMenu" onclick="event.stopPropagation()"></div>
+
+        <!-- 底部浮动 Toast -->
+        <div class="toast" id="toastEl"><span class="t-dot" id="toastDot"></span><span id="toastTxt"></span></div>
+      </div>
+
+      <!-- ==================== 弹窗 1：新建下载 ==================== -->
+      <div class="modal-scrim" id="modalAdd" onclick="closeAddModal()">
+        <div class="modal-card" onclick="event.stopPropagation()">
+          <div class="row-between">
+            <span class="modal-title" id="addModalTitle">新建下载</span>
+            <button class="win-btn" onclick="closeAddModal()" title="关闭 (Esc)">×</button>
+          </div>
+          <div>
+            <label class="field-lbl">下载地址</label>
+            <input class="text-input mono" id="addUrl" placeholder="https://example.com/file.zip" onkeydown="if(event.key==='Enter') submitAddModal()" />
+            <div id="dupHint" style="display:none;margin-top:4px;font-size:11.5px;color:var(--c-warn);">提示：该地址已存在于当前下载列表中，继续添加将自动重命名保存副本。</div>
+          </div>
+          <div>
+            <label class="field-lbl">保存位置</label>
+            <div class="row-center">
+              <input class="text-input mono" id="addDest" value="D:\Downloads" onkeydown="if(event.key==='Enter') submitAddModal()" />
+              <button class="btn" onclick="toast('打开系统目录选择框')">浏览…</button>
+            </div>
+          </div>
+          <div class="row-center" style="gap:10px;">
+            <div style="flex:1;">
+              <label class="field-lbl">文件名称（可选）</label>
+              <input class="text-input" id="addName" placeholder="留空自动识别" onkeydown="if(event.key==='Enter') submitAddModal()" />
+            </div>
+            <div style="width:175px;">
+              <label class="field-lbl">并发连接</label>
+              <select class="select-input" style="width:100%;height:32px;"><option selected>8 个连接（推荐）</option><option>16 个连接</option><option>1 个连接</option></select>
+            </div>
+          </div>
+          <div>
+            <label class="field-lbl">SHA-256 校验值（可选）</label>
+            <input class="text-input mono" id="addSha" placeholder="64 位十六进制摘要" onkeydown="if(event.key==='Enter') submitAddModal()" />
+          </div>
+          <div class="hairline"></div>
+          <div class="row-between">
+            <span style="font-size:11.5px;color:var(--c-muted);">任意输入框按 Enter 均可直接开始 (UX-11)</span>
+            <div class="row-center">
+              <button class="btn" onclick="closeAddModal()">取消</button>
+              <button class="btn btn-primary" onclick="submitAddModal()">开始下载</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 弹窗 2：浏览器批量嗅探确认 (UX-12) ==================== -->
+      <div class="modal-scrim" id="modalSniffed" onclick="closeModal('modalSniffed')">
+        <div class="modal-card" style="width:600px;" onclick="event.stopPropagation()">
+          <div class="row-between">
+            <div>
+              <div class="modal-title">检测到页面媒体 · 示例视频站点</div>
+              <div style="font-size:11.5px;color:var(--c-muted);margin-top:2px;">支持全选/反选与单独指定本次保存目录</div>
+            </div>
+            <button class="win-btn" onclick="closeModal('modalSniffed')">×</button>
+          </div>
+          <div class="row-between">
+            <div class="row-center" style="flex:1;">
+              <span style="font-size:12px;color:var(--c-ink-2);white-space:nowrap;">保存到：</span>
+              <input class="text-input mono" style="height:28px;font-size:12px;" value="D:\Downloads\Sniffed-20261130" />
+              <button class="chip-btn" onclick="toast('选择本次批量保存目录')">浏览…</button>
+            </div>
+            <div class="row-center" style="gap:4px;">
+              <button class="chip-btn" onclick="sniffSelectAll(true)">全选</button>
+              <button class="chip-btn" onclick="sniffSelectAll(false)">清空</button>
+            </div>
+          </div>
+          <div class="hairline"></div>
+          <div id="sniffList" style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;"></div>
+          <div class="hairline"></div>
+          <div class="row-between">
+            <span style="font-size:11.5px;color:var(--c-muted);">下载所选后自动关闭并定位到下载中心</span>
+            <div class="row-center">
+              <button class="btn" onclick="closeModal('modalSniffed')">关闭</button>
+              <button class="btn btn-primary" id="sniffSubmitBtn" onclick="submitSniffed()">下载所选 (2)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 弹窗 3：删除确认（列出文件名防误删 UX-03） ==================== -->
+      <div class="modal-scrim" id="modalDelete" onclick="closeModal('modalDelete')">
+        <div class="modal-card" style="width:440px;" onclick="event.stopPropagation()">
+          <div class="row-between">
+            <span class="modal-title" id="delTitle">删除任务</span>
+            <button class="win-btn" onclick="closeModal('modalDelete')">×</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--c-ink-2);">是否同时删除磁盘上的已下载文件？「仅删记录」会保留本地文件。</div>
+          <div id="delFileList" style="background:var(--c-well);border:1px solid var(--c-border);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--c-ink);display:flex;flex-direction:column;gap:4px;"></div>
+          <div class="hairline"></div>
+          <div class="row-center" style="justify-content:flex-end;">
+            <button class="btn" onclick="closeModal('modalDelete')">取消</button>
+            <button class="btn" onclick="confirmDelete(false)">仅删记录</button>
+            <button class="btn btn-danger" onclick="confirmDelete(true)">删除文件</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== 弹窗 4：任务详情（用户故事地图闭环） ==================== -->
+      <div class="modal-scrim" id="modalDetail" onclick="closeModal('modalDetail')">
+        <div class="modal-card" style="width:520px;" onclick="event.stopPropagation()">
+          <div class="row-between">
+            <span class="modal-title">任务详情</span>
+            <button class="win-btn" onclick="closeModal('modalDetail')">×</button>
+          </div>
+          <div id="detailBody" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;"></div>
+          <div class="hairline"></div>
+          <div class="row-center" style="justify-content:flex-end;">
+            <button class="btn" onclick="closeModal('modalDetail')">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 优雅退出中提示 (UX-13) -->
+      <div class="quit-overlay" id="quitOverlay" onclick="this.classList.remove('show')">
+        <div class="quit-pill">
+          <span class="pill pill-info">退出中</span>
+          <span>正在将 2 个进行中任务写入断点续传状态，请稍候…（点击关闭预览）</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      theme: 'light',
+      page: 'downloads',
+      filter: 'all',
+      quickDirect: true,
+      focusedId: 't1',
+      selectedIds: new Set(),
+      pendingClip: null,
+      pendingBridgeQueue: [],
+      proxyDirty: false,
+      ffmpegIdx: 0,
+      delIds: [],
+      tasks: [
+        { id: 't1', name: 'ubuntu-26.04-desktop-amd64.iso', url: 'https://releases.ubuntu.com/26.04/ubuntu-26.04-desktop-amd64.iso', dest: 'D:\\Downloads', total: 4939212390, downloaded: 3161095929, status: 'downloading', speed: 29779558, connections: 8, range: true, sha256: 'a1b2c3d4...9f0e' },
+        { id: 't2', name: 'live-stream-archive.mp4', url: 'https://cdn.example.tv/hls/live-archive/index.m3u8', dest: 'D:\\Downloads', total: null, downloaded: 149736652, status: 'downloading', speed: 6501171, connections: 8, range: false, note: 'HLS 未知总大小 · 显示已下载量与流动进度条 (UX-01)' },
+        { id: 't3', name: 'blender-4.5.1-windows-x64.zip', url: 'https://download.blender.org/release/Blender4.5/blender-4.5.1-windows-x64.zip', dest: 'D:\\Downloads', total: 368050176, downloaded: 0, status: 'queued', speed: 0, connections: 8, range: true },
+        { id: 't4', name: 'design-system-assets.tar.gz', url: 'https://assets.example.org/design-system-assets.tar.gz', dest: 'D:\\Downloads', total: 226492416, downloaded: 226492416, status: 'completed', speed: 0, connections: 8, range: true, sha256: '7e8f19c0...44ab' },
+        { id: 't5', name: 'empty-marker.bin', url: 'http://127.0.0.1:18080/empty.bin', dest: 'D:\\Downloads', total: 0, downloaded: 0, status: 'completed', speed: 0, connections: 1, range: false, note: '0 字节空文件完成后满格显示 100% (UX-01)' },
+        { id: 't6', name: 'nightly-build-20261130.exe', url: 'https://builds.example.dev/nightly/nightly-build-20261130.exe', dest: 'D:\\Downloads', total: 128974848, downloaded: 18874368, status: 'failed', speed: 0, connections: 8, range: true, error: 'HTTP 403 Forbidden：签名链接已过期或代理 127.0.0.1:2080 拒绝转发（悬停查看完整报错，右键可复制）' },
+        { id: 't7', name: 'cuda-toolkit-13.0.exe', url: 'https://developer.nvidia.com/cuda-toolkit-13.0.exe', dest: 'D:\\Downloads', total: 3221225472, downloaded: 1224065679, status: 'paused', speed: 0, connections: 16, range: true }
+      ],
+      mediaItems: [
+        { name: 'rust_1_99_demo_1080p.mp4', meta: 'MP4 · 1920×1080', queued: false },
+        { name: 'rust_compiler_bench.png', meta: 'PNG · 2400×1350', queued: false },
+        { name: 'release_notes_card.jpg', meta: 'JPG · 1600×900', queued: true }
+      ],
+      sniffItems: [
+        { name: 'episode_01_1080p.m3u8', meta: '流媒体 · M3U8 · 1920×1080', downloadable: true, checked: true },
+        { name: 'cover_art_4k.jpg', meta: '图片 · JPG · 3840×2160 · 2.4 MB', downloadable: true, checked: true },
+        { name: 'drm_stream.mpd', meta: '流媒体 · MPD · 暂不支持下载', downloadable: false, checked: false }
+      ]
+    };
+
+    const STATUS_MAP = {
+      downloading: ['下载中', 'pill-info'],
+      probing: ['分析中', 'pill-info'],
+      verifying: ['校验中', 'pill-info'],
+      queued: ['等待中', 'pill-muted'],
+      completed: ['已完成', 'pill-ok'],
+      paused: ['已暂停', 'pill-warn'],
+      canceled: ['已取消', 'pill-warn'],
+      failed: ['失败', 'pill-err']
+    };
+
+    function fmtBytes(n) {
+      if (n === 0) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let v = n, i = 0;
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return i === 0 ? `${Math.round(v)} B` : `${v.toFixed(1)} ${u[i]}`;
+    }
+    function fmtSpeed(bps) { return bps > 0 ? `${fmtBytes(bps)}/s` : '—'; }
+    function fmtEta(t) {
+      if (t.status !== 'downloading' || !t.total || t.speed <= 0) return '—';
+      const sec = Math.max(1, Math.round((t.total - t.downloaded) / t.speed));
+      if (sec < 60) return `${sec} 秒`;
+      const m = Math.floor(sec / 60), s = sec % 60;
+      return s ? `${m} 分 ${s} 秒` : `${m} 分`;
+    }
+    function isActive(st) { return st === 'downloading' || st === 'probing' || st === 'verifying'; }
+    function isQueuedOrActive(st) { return isActive(st) || st === 'queued'; }
+    function canStart(t) { return !isQueuedOrActive(t.status) && t.status !== 'completed'; }
+    function canPause(t) { return isQueuedOrActive(t.status); } // UX-05: Queued 也可直接暂停
+    function canDelete(t) { return !isQueuedOrActive(t.status); }
+
+    function matchFilter(t, f) {
+      if (f === 'all') return true;
+      if (f === 'active') return isQueuedOrActive(t.status);
+      if (f === 'completed') return t.status === 'completed';
+      return t.status === 'paused' || t.status === 'failed' || t.status === 'canceled';
+    }
+
+    function visibleTasks() {
+      const q = (document.getElementById('taskSearch').value || '').trim().toLowerCase();
+      return state.tasks.filter(t => matchFilter(t, state.filter) && (!q || t.name.toLowerCase().includes(q)));
+    }
+
+    function renderTasks() {
+      const vis = visibleTasks();
+      const counts = {
+        all: state.tasks.length,
+        active: state.tasks.filter(t => matchFilter(t, 'active')).length,
+        completed: state.tasks.filter(t => matchFilter(t, 'completed')).length,
+        other: state.tasks.filter(t => matchFilter(t, 'other')).length
+      };
+      document.querySelectorAll('#filterSeg .seg-item').forEach(b => {
+        const k = b.dataset.filter;
+        const lbl = { all: '全部', active: '进行中', completed: '已完成', other: '其他' }[k];
+        b.textContent = `${lbl} ${counts[k]}`;
+        b.classList.toggle('active', k === state.filter);
+      });
+
+      // 只保留当前可见任务中的选中项，避免隐藏项被误删 (UX-03)
+      const visIds = new Set(vis.map(t => t.id));
+      for (const id of [...state.selectedIds]) {
+        if (!visIds.has(id)) state.selectedIds.delete(id);
+      }
+
+      const selCount = state.selectedIds.size;
+      document.getElementById('taskSubLabel').textContent = selCount > 0 ? `已选 ${selCount} 项` : `${vis.length} 个项目`;
+      const checkAll = document.getElementById('checkAll');
+      checkAll.checked = vis.length > 0 && vis.every(t => state.selectedIds.has(t.id));
+      checkAll.indeterminate = selCount > 0 && selCount < vis.length;
+
+      const pool = selCount > 0 ? vis.filter(t => state.selectedIds.has(t.id)) : vis.filter(t => t.id === state.focusedId);
+      document.getElementById('tbStart').disabled = !pool.some(canStart);
+      document.getElementById('tbPause').disabled = !pool.some(canPause);
+      document.getElementById('tbDelete').disabled = !pool.some(canDelete);
+      document.getElementById('tbReveal').disabled = !(state.focusedId && selCount === 0);
+      document.getElementById('tbClearDone').disabled = counts.completed === 0;
+
+      // 更新顶栏全局下载胶囊 (UX-06 灰蓝语义)
+      const activeTasks = state.tasks.filter(t => isActive(t.status));
+      const totalSpeed = activeTasks.reduce((acc, t) => acc + t.speed, 0);
+      const pill = document.getElementById('globalSpeedPill');
+      const txt = document.getElementById('globalSpeedTxt');
+      const railDot = document.getElementById('railEngineDot');
+      if (activeTasks.length > 0) {
+        pill.className = 'status-pill transfer';
+        txt.textContent = `下载中 ${activeTasks.length} · ${fmtSpeed(totalSpeed)}`;
+        railDot.className = 'engine-dot busy';
+      } else {
+        pill.className = 'status-pill';
+        txt.textContent = '引擎就绪';
+        railDot.className = 'engine-dot';
+      }
+
+      const list = document.getElementById('taskList');
+      list.innerHTML = '';
+      if (vis.length === 0) {
+        list.innerHTML = `<div style="padding:54px 0;text-align:center;color:var(--c-muted);font-size:13px;">当前筛选下暂无任务</div>`;
+        return;
+      }
+
+      for (const t of vis) {
+        const row = document.createElement('div');
+        row.className = `task-row${state.focusedId === t.id ? ' focused' : ''}`;
+        row.onclick = () => { state.focusedId = t.id; renderTasks(); };
+        row.ondblclick = () => toast(`在资源管理器中定位：${t.dest}\\${t.name}`);
+        row.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); state.focusedId = t.id; renderTasks(); showCtxMenu(e, t); };
+
+        const [stLabel, stCls] = STATUS_MAP[t.status];
+        // UX-01: 未知总大小显示已下载字节 + 流动不确定进度条；0 字节已完成显示 100%
+        let sizeText = '—';
+        if (t.total !== null) sizeText = fmtBytes(t.total);
+        else if (t.downloaded > 0) sizeText = `已下 ${fmtBytes(t.downloaded)}`;
+
+        let progHtml = '';
+        if (t.status === 'completed') {
+          progHtml = `<div class="prog-wrap"><div class="prog-track"><div class="prog-fill ok" style="width:100%"></div></div><span class="prog-pct mono">100%</span></div>`;
+        } else if (t.total === null && isActive(t.status)) {
+          progHtml = `<div class="prog-wrap"><div class="prog-track"><div class="prog-fill indeterminate"></div></div><span class="prog-pct mono">—</span></div>`;
+        } else {
+          const pct = t.total > 0 ? Math.min(100, Math.round((t.downloaded / t.total) * 100)) : 0;
+          const barCls = t.status === 'failed' ? 'err' : (t.status === 'paused' ? 'warn' : '');
+          progHtml = `<div class="prog-wrap"><div class="prog-track"><div class="prog-fill ${barCls}" style="width:${pct}%"></div></div><span class="prog-pct mono">${pct}%</span></div>`;
+        }
+
+        // UX-10: 行内快捷操作
+        let actBtn = '';
+        if (isQueuedOrActive(t.status)) {
+          actBtn = `<button class="row-act-btn" onclick="event.stopPropagation();pauseTask('${t.id}')">暂停</button>`;
+        } else if (t.status === 'failed') {
+          actBtn = `<button class="row-act-btn retry" onclick="event.stopPropagation();startTask('${t.id}')">重试</button>`;
+        } else if (t.status === 'paused' || t.status === 'canceled') {
+          actBtn = `<button class="row-act-btn" onclick="event.stopPropagation();startTask('${t.id}')">继续</button>`;
+        } else if (t.status === 'completed') {
+          actBtn = `<button class="row-act-btn" onclick="event.stopPropagation();toast('已打开目录：${t.dest.replace(/\\/g, '\\\\')}')">目录</button>`;
+        }
+
+        const subLine = t.error
+          ? `<div class="task-err" title="${t.error.replace(/"/g, '&quot;')}">${t.error}</div>`
+          : (t.note ? `<div class="task-sub">${t.note}</div>` : '');
+
+        row.innerHTML = `
+          <div style="text-align:center;" onclick="event.stopPropagation()">
+            <input type="checkbox" ${state.selectedIds.has(t.id) ? 'checked' : ''} onchange="toggleRowSelect('${t.id}', this.checked)" />
+          </div>
+          <div style="min-width:0;">
+            <div class="task-name" title="${t.name}">${t.name}</div>
+            ${subLine}
+          </div>
+          <div class="mono" style="font-size:12px;color:var(--c-ink-2);">${sizeText}</div>
+          <div><span class="pill ${stCls}">${stLabel}</span></div>
+          <div>${progHtml}</div>
+          <div class="mono" style="font-size:12px;color:var(--c-ink-2);">${isActive(t.status) ? fmtSpeed(t.speed) : '—'}</div>
+          <div class="mono" style="font-size:12px;color:var(--c-muted);">${fmtEta(t)}</div>
+          <div class="row-actions">${actBtn}</div>
+        `;
+        list.appendChild(row);
+      }
+    }
+
+    function setFilter(f) {
+      state.filter = f;
+      state.selectedIds.clear(); // UX-03: 切筛选立即清空勾选
+      renderTasks();
+    }
+    function toggleRowSelect(id, checked) {
+      if (checked) state.selectedIds.add(id); else state.selectedIds.delete(id);
+      state.focusedId = id;
+      renderTasks();
+    }
+    function toggleSelectAll(checked) {
+      for (const t of visibleTasks()) {
+        if (checked) state.selectedIds.add(t.id); else state.selectedIds.delete(t.id);
+      }
+      renderTasks();
+    }
+    function startTask(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.status = 'downloading'; t.error = null; t.speed = 14680064;
+      renderTasks();
+      toast(`已继续下载：${t.name}`);
+    }
+    function pauseTask(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.status = 'paused'; t.speed = 0;
+      renderTasks();
+      toast(`已暂停：${t.name}`);
+    }
+    function batchStart() {
+      const vis = visibleTasks();
+      const pool = state.selectedIds.size > 0 ? vis.filter(t => state.selectedIds.has(t.id)) : vis.filter(t => t.id === state.focusedId);
+      pool.filter(canStart).forEach(t => { t.status = 'downloading'; t.error = null; t.speed = 12582912; });
+      renderTasks();
+    }
+    function batchPause() {
+      const vis = visibleTasks();
+      const pool = state.selectedIds.size > 0 ? vis.filter(t => state.selectedIds.has(t.id)) : vis.filter(t => t.id === state.focusedId);
+      pool.filter(canPause).forEach(t => { t.status = 'paused'; t.speed = 0; });
+      renderTasks();
+    }
+    function revealFocused() {
+      const t = state.tasks.find(x => x.id === state.focusedId);
+      if (t) toast(`定位文件：${t.dest}\\${t.name}`);
+    }
+    function clearCompleted() {
+      const before = state.tasks.length;
+      state.tasks = state.tasks.filter(t => t.status !== 'completed');
+      renderTasks();
+      toast(`已清理 ${before - state.tasks.length} 条已完成记录（本地文件保留）`);
+    }
+
+    // 快速添加模式切换 (UX-08)
+    function toggleQuickMode() {
+      state.quickDirect = !state.quickDirect;
+      const btn = document.getElementById('btnQuickDirect');
+      const input = document.getElementById('quickUrlInput');
+      btn.classList.toggle('active', state.quickDirect);
+      btn.textContent = state.quickDirect ? '快速添加：一步直下 (UX-08)' : '快速添加：弹窗确认 (旧版)';
+      input.placeholder = state.quickDirect
+        ? '粘贴 HTTP / HTTPS 链接，按 Enter 直接开始下载…'
+        : '粘贴 HTTP / HTTPS 链接，按 Enter 打开新建确认框…';
+    }
+    function handleQuickAdd() {
+      const input = document.getElementById('quickUrlInput');
+      const url = input.value.trim();
+      if (!/^https?:\/\//i.test(url)) {
+        toast('请输入有效的 HTTP 或 HTTPS 地址', true);
+        return;
+      }
+      if (state.quickDirect) {
+        const name = url.split('/').pop().split('?')[0] || 'download.bin';
+        state.tasks.unshift({ id: 't' + Date.now(), name, url, dest: 'D:\\Downloads', total: 85983232, downloaded: 0, status: 'downloading', speed: 18874368, connections: 8, range: true });
+        input.value = '';
+        state.filter = 'all';
+        renderTasks();
+        toast(`已直接开始下载：${name}`);
+      } else {
+        input.value = '';
+        openAddModal(url);
+      }
+    }
+
+    // 礼貌剪贴板 (UX-02)
+    function simClipboard() {
+      state.pendingClip = 'https://github.com/rust-lang/rust/releases/download/1.99.0/rust-1.99.0-x86_64.msi';
+      document.getElementById('clipBannerText').textContent = `检测到剪贴板链接：${state.pendingClip}`;
+      document.getElementById('clipBanner').classList.add('show');
+      setPage('downloads');
+      toast('检测到新剪贴板链接（未覆盖输入框内容）');
+    }
+    function applyClipboard(direct) {
+      if (!state.pendingClip) return;
+      document.getElementById('quickUrlInput').value = state.pendingClip;
+      dismissClipboard();
+      if (direct) handleQuickAdd();
+    }
+    function dismissClipboard() {
+      state.pendingClip = null;
+      document.getElementById('clipBanner').classList.remove('show');
+    }
+
+    // 浏览器扩展拦截排队 (UX-09)
+    let bridgeCounter = 0;
+    function simBridgeDownload() {
+      bridgeCounter++;
+      const req = {
+        url: `https://cdn.example.com/releases/package-v${bridgeCounter}.0.zip`,
+        name: `package-v${bridgeCounter}.0.zip`,
+        fromBridge: true
+      };
+      if (document.getElementById('modalAdd').classList.contains('show')) {
+        state.pendingBridgeQueue.push(req);
+        updateBridgeQueuePill();
+        toast(`当前弹窗未关闭，已将扩展请求排入待确认队列（共 ${state.pendingBridgeQueue.length} 条）`);
+      } else {
+        openAddModal(req.url, req.name, true);
+      }
+    }
+    function updateBridgeQueuePill() {
+      const pill = document.getElementById('pendingBridgePill');
+      if (state.pendingBridgeQueue.length > 0) {
+        pill.style.display = 'inline-flex';
+        document.getElementById('pendingBridgeTxt').textContent = `待确认 ${state.pendingBridgeQueue.length} 条`;
+      } else {
+        pill.style.display = 'none';
+      }
+    }
+    function consumeNextBridge() {
+      if (state.pendingBridgeQueue.length === 0) return;
+      const next = state.pendingBridgeQueue.shift();
+      updateBridgeQueuePill();
+      openAddModal(next.url, next.name, true);
+    }
+
+    // 新建弹窗
+    function openAddModal(url = '', name = '', fromBridge = false) {
+      document.getElementById('addModalTitle').textContent = fromBridge ? '新建下载（来自浏览器扩展）' : '新建下载';
+      document.getElementById('addUrl').value = url;
+      document.getElementById('addName').value = name;
+      document.getElementById('addSha').value = '';
+      const isDup = url && state.tasks.some(t => t.url === url);
+      document.getElementById('dupHint').style.display = isDup ? 'block' : 'none';
+      document.getElementById('modalAdd').classList.add('show');
+      setTimeout(() => document.getElementById('addUrl').focus(), 20);
+    }
+    function closeAddModal() {
+      document.getElementById('modalAdd').classList.remove('show');
+      if (state.pendingBridgeQueue.length > 0) {
+        setTimeout(consumeNextBridge, 120);
+      }
+    }
+    function submitAddModal() {
+      const url = document.getElementById('addUrl').value.trim();
+      if (!/^https?:\/\//i.test(url)) { toast('请输入有效的 HTTP / HTTPS 地址', true); return; }
+      const name = document.getElementById('addName').value.trim() || url.split('/').pop().split('?')[0] || 'file.bin';
+      state.tasks.unshift({ id: 't' + Date.now(), name, url, dest: document.getElementById('addDest').value.trim() || 'D:\\Downloads', total: 104857600, downloaded: 0, status: 'downloading', speed: 22020096, connections: 8, range: true });
+      closeAddModal();
+      setPage('downloads');
+      state.filter = 'all';
+      renderTasks();
+      toast(`已开始下载：${name}`);
+    }
+
+    // 删除弹窗 (UX-03: 列出待删文件名)
+    function openDeleteModal(singleId = null) {
+      const vis = visibleTasks();
+      let targets = [];
+      if (singleId) targets = state.tasks.filter(t => t.id === singleId && canDelete(t));
+      else if (state.selectedIds.size > 0) targets = vis.filter(t => state.selectedIds.has(t.id) && canDelete(t));
+      else targets = vis.filter(t => t.id === state.focusedId && canDelete(t));
+      if (targets.length === 0) { toast('请先暂停或取消进行中的任务再删除', true); return; }
+      state.delIds = targets.map(t => t.id);
+      document.getElementById('delTitle').textContent = targets.length === 1 ? '删除任务' : `删除 ${targets.length} 个任务`;
+      const listEl = document.getElementById('delFileList');
+      const shown = targets.slice(0, 4).map(t => `<div class="mono">• ${t.name}</div>`).join('');
+      const more = targets.length > 4 ? `<div style="color:var(--c-muted);">… 等共 ${targets.length} 个任务</div>` : '';
+      listEl.innerHTML = shown + more;
+      document.getElementById('modalDelete').classList.add('show');
+    }
+    function confirmDelete(withFile) {
+      const rm = new Set(state.delIds);
+      state.tasks = state.tasks.filter(t => !rm.has(t.id));
+      state.delIds = [];
+      state.selectedIds.clear();
+      closeModal('modalDelete');
+      renderTasks();
+      toast(withFile ? '已删除任务及本地文件' : '已删除任务记录（保留本地文件）');
+    }
+
+    // 右键菜单 + 任务详情
+    function showCtxMenu(e, t) {
+      const m = document.getElementById('ctxMenu');
+      const items = [];
+      if (canStart(t)) items.push(`<button class="ctx-item" onclick="startTask('${t.id}');hideCtxMenu()">${t.status === 'failed' ? '重试下载' : '开始 / 继续'}</button>`);
+      if (canPause(t)) items.push(`<button class="ctx-item" onclick="pauseTask('${t.id}');hideCtxMenu()">暂停</button>`);
+      items.push(`<button class="ctx-item" onclick="toast('已复制下载链接');hideCtxMenu()">复制下载链接</button>`);
+      if (t.error) items.push(`<button class="ctx-item" onclick="toast('已复制完整错误信息');hideCtxMenu()">复制错误信息</button>`);
+      items.push(`<div class="ctx-sep"></div>`);
+      items.push(`<button class="ctx-item" onclick="openDetail('${t.id}');hideCtxMenu()">查看任务详情…</button>`);
+      items.push(`<button class="ctx-item" onclick="toast('在文件夹中显示：${t.dest.replace(/\\/g, '\\\\')}');hideCtxMenu()">在文件夹中显示</button>`);
+      if (canDelete(t)) items.push(`<div class="ctx-sep"></div><button class="ctx-item danger" onclick="openDeleteModal('${t.id}');hideCtxMenu()">删除任务…</button>`);
+      m.innerHTML = items.join('');
+      const winRect = document.getElementById('appWindow').getBoundingClientRect();
+      m.style.left = Math.min(e.clientX - winRect.left - 68, 780) + 'px';
+      m.style.top = Math.min(e.clientY - winRect.top, 460) + 'px';
+      m.classList.add('show');
+    }
+    function hideCtxMenu() { document.getElementById('ctxMenu').classList.remove('show'); }
+    function openDetail(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      const rows = [
+        ['文件名', t.name],
+        ['下载地址', `<span class="mono" style="word-break:break-all;">${t.url}</span>`],
+        ['保存目录', `<span class="mono">${t.dest}</span>`],
+        ['并发连接 / 断点续传', `${t.connections} 个连接 · ${t.range ? '支持 Range 续传' : '单连接直下'}`],
+        ['SHA-256 校验', t.sha256 ? `<span class="mono">${t.sha256}</span>` : '未指定'],
+        t.error ? ['最近错误', `<span style="color:var(--c-err);">${t.error}</span>`] : null
+      ].filter(Boolean);
+      document.getElementById('detailBody').innerHTML = rows.map(([k, v]) => `<div><div style="color:var(--c-muted);font-size:11px;">${k}</div><div style="margin-top:2px;">${v}</div></div>`).join('');
+      document.getElementById('modalDetail').classList.add('show');
+    }
+
+    // 批量嗅探弹窗 (UX-12)
+    function openSniffedModal() { renderSniffed(); document.getElementById('modalSniffed').classList.add('show'); }
+    function renderSniffed() {
+      const list = document.getElementById('sniffList');
+      list.innerHTML = state.sniffItems.map((it, idx) => `
+        <div class="media-item">
+          <div class="row-center" style="min-width:0;flex:1;">
+            <input type="checkbox" ${it.checked ? 'checked' : ''} ${it.downloadable ? '' : 'disabled'} onchange="state.sniffItems[${idx}].checked=this.checked;renderSniffed()" />
+            <div style="min-width:0;">
+              <div class="task-name">${it.name}</div>
+              <div class="task-sub mono">${it.meta}</div>
+            </div>
+          </div>
+          <span class="pill ${it.downloadable ? 'pill-info' : 'pill-muted'}">${it.downloadable ? '可下载' : '仅识别'}</span>
+        </div>
+      `).join('');
+      const n = state.sniffItems.filter(i => i.downloadable && i.checked).length;
+      const btn = document.getElementById('sniffSubmitBtn');
+      btn.textContent = `下载所选 (${n})`;
+      btn.disabled = n === 0;
+    }
+    function sniffSelectAll(on) {
+      state.sniffItems.forEach(i => { if (i.downloadable) i.checked = on; });
+      renderSniffed();
+    }
+    function submitSniffed() {
+      const picked = state.sniffItems.filter(i => i.downloadable && i.checked);
+      picked.forEach(i => {
+        state.tasks.unshift({ id: 't' + Date.now() + Math.random(), name: i.name, url: 'https://cdn.example.com/' + i.name, dest: 'D:\\Downloads\\Sniffed-20261130', total: null, downloaded: 2097152, status: 'downloading', speed: 8388608, connections: 8, range: false });
+      });
+      closeModal('modalSniffed');
+      setPage('downloads');
+      state.filter = 'all';
+      renderTasks();
+      toast(`已将 ${picked.length} 项媒体加入下载中心`);
+    }
+
+    // 媒体解析页
+    function renderMedia() {
+      const list = document.getElementById('mediaList');
+      list.innerHTML = state.mediaItems.map((it, idx) => `
+        <div class="media-item">
+          <div>
+            <div class="task-name">${it.name}</div>
+            <div class="task-sub mono">${it.meta}</div>
+          </div>
+          <button class="btn ${it.queued ? '' : 'btn-primary'}" style="height:28px;" ${it.queued ? 'disabled' : ''} onclick="queueOneMedia(${idx})">${it.queued ? '已加入' : '下载'}</button>
+        </div>
+      `).join('');
+    }
+    function queueOneMedia(idx) {
+      state.mediaItems[idx].queued = true;
+      renderMedia();
+      toast(`已加入下载中心：${state.mediaItems[idx].name}`);
+    }
+    function queueAllMedia() {
+      state.mediaItems.forEach(i => i.queued = true);
+      renderMedia();
+      toast('已将全部媒体加入下载中心');
+    }
+    function simResolveSuccess() {
+      document.getElementById('mediaFeedback').innerHTML = `<span style="color:var(--c-ok);">解析成功，找到 3 个媒体文件。</span>`;
+    }
+    function simResolveProxyErr() {
+      setPage('media');
+      document.getElementById('mediaFeedback').innerHTML = `
+        <span style="color:var(--c-err);">连接 x.com 超时，请检查网络或代理设置。</span>
+        <button class="chip-btn" onclick="setPage('settings');setSettingsSec('network')">前往网络代理设置 →</button>
+      `;
+    }
+
+    // 设置页 (UX-04 & UX-07)
+    function setSettingsSec(sec) {
+      document.querySelectorAll('#settingsSeg .seg-item').forEach(b => b.classList.toggle('active', b.dataset.sec === sec));
+      document.getElementById('secDownloads').style.display = sec === 'downloads' ? 'block' : 'none';
+      document.getElementById('secNetwork').style.display = sec === 'network' ? 'block' : 'none';
+      document.getElementById('secAppearance').style.display = sec === 'appearance' ? 'block' : 'none';
+    }
+    function toggleSwitch(el) { el.classList.toggle('on'); markInstantSaved(); }
+    function markInstantSaved(msg = '设置已自动保存') {
+      const badge = document.getElementById('autoSaveBadge');
+      badge.textContent = '已自动保存';
+      toast(msg);
+    }
+    function markProxyDirty() {
+      state.proxyDirty = true;
+      document.getElementById('settingsDirtyDot').classList.add('show');
+      document.getElementById('proxyDirtyMsg').innerHTML = `<span style="color:var(--c-warn);">有未应用的代理更改（切换页面也会保留草稿）</span>`;
+      document.getElementById('proxyResetBtn').disabled = false;
+      document.getElementById('proxyApplyBtn').disabled = false;
+    }
+    function resetProxyDraft() {
+      document.getElementById('proxyUrlField').value = 'http://127.0.0.1:2080';
+      document.getElementById('proxyUserField').value = '';
+      document.getElementById('proxyPassField').value = '';
+      state.proxyDirty = false;
+      document.getElementById('settingsDirtyDot').classList.remove('show');
+      document.getElementById('proxyDirtyMsg').textContent = '已还原代理草稿';
+      document.getElementById('proxyResetBtn').disabled = true;
+      document.getElementById('proxyApplyBtn').disabled = true;
+    }
+    function applyProxyDraft() {
+      state.proxyDirty = false;
+      document.getElementById('settingsDirtyDot').classList.remove('show');
+      document.getElementById('proxyDirtyMsg').innerHTML = `<span style="color:var(--c-ok);">代理配置已校验并生效</span>`;
+      document.getElementById('proxyResetBtn').disabled = true;
+      document.getElementById('proxyApplyBtn').disabled = true;
+      toast('代理配置已保存并重建媒体解析器');
+    }
+
+    const FFMPEG_STATES = [
+      { cls: 'pill-warn', text: '未检测到 ffmpeg（保留原流）', desc: '请将 ffmpeg.exe 置于程序同目录或系统 PATH 后重启启用' },
+      { cls: 'pill-info', text: '仅无损封装（未检测到 GPU 编码器）', desc: '已找到 ffmpeg.exe，HLS 将默认无损封装为 mp4' },
+      { cls: 'pill-ok', text: 'GPU 硬件转码就绪 · h264_nvenc', desc: '已检测到 ffmpeg 与 NVIDIA NVENC，开启后将启用硬件转码' }
+    ];
+    function cycleFfmpeg() {
+      state.ffmpegIdx = (state.ffmpegIdx + 1) % FFMPEG_STATES.length;
+      const cur = FFMPEG_STATES[state.ffmpegIdx];
+      const pill = document.getElementById('ffmpegStatusPill');
+      pill.className = `pill ${cur.cls}`;
+      pill.textContent = cur.text;
+      document.getElementById('ffmpegStatusDesc').textContent = cur.desc;
+      setPage('settings');
+      setSettingsSec('downloads');
+    }
+
+    // 页面与主题切换
+    function setPage(p) {
+      state.page = p;
+      document.querySelectorAll('.rail-btn').forEach(b => b.classList.toggle('active', b.dataset.page === p));
+      document.getElementById('pageDownloads').classList.toggle('hidden', p !== 'downloads');
+      document.getElementById('pageMedia').classList.toggle('hidden', p !== 'media');
+      document.getElementById('pageSettings').classList.toggle('hidden', p !== 'settings');
+      document.getElementById('topTitle').textContent = { downloads: '下载中心', media: '媒体解析', settings: '偏好设置' }[p];
+    }
+    function setTheme(mode, notify = false) {
+      state.theme = mode;
+      document.getElementById('studioRoot').dataset.theme = mode;
+      document.body.dataset.pageTheme = mode;
+      document.getElementById('btnTheme').textContent = mode === 'light' ? '浅色 · 暖米白' : '深色 · 暖炭黑';
+      document.getElementById('themeOptLight').classList.toggle('active', mode === 'light');
+      document.getElementById('themeOptDark').classList.toggle('active', mode === 'dark');
+      if (notify) toast(`已切换并保存${mode === 'light' ? '暖米白' : '暖炭黑'}主题`);
+    }
+    function setFontPreset(preset) {
+      document.body.dataset.font = preset;
+      document.getElementById('fontNoto').classList.toggle('active', preset === 'noto');
+      document.getElementById('fontSegoeYahei').classList.toggle('active', preset === 'segoe-yahei');
+      document.getElementById('fontYahei').classList.toggle('active', preset === 'yahei');
+      const labels = {
+        'noto': 'Segoe UI + 思源黑体 (Noto Sans SC) + Cascadia Mono',
+        'segoe-yahei': 'Segoe UI + 微软雅黑 UI + Cascadia Mono',
+        'yahei': '纯微软雅黑 UI + Consolas'
+      };
+      toast(`已切换字体：${labels[preset]}`);
+    }
+
+    function toggleTheme() { setTheme(state.theme === 'light' ? 'dark' : 'light', true); }
+    function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+    function simQuitting() { document.getElementById('quitOverlay').classList.add('show'); }
+
+    let toastTimer = null;
+    function toast(msg, isErr = false) {
+      const el = document.getElementById('toastEl');
+      document.getElementById('toastTxt').textContent = msg;
+      document.getElementById('toastDot').style.background = isErr ? 'var(--c-err)' : 'var(--c-ok)';
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    // 模拟活跃任务进度跳动
+    setInterval(() => {
+      let dirty = false;
+      for (const t of state.tasks) {
+        if (t.status === 'downloading') {
+          const delta = Math.round(t.speed * 0.4);
+          t.downloaded += delta;
+          if (t.total && t.downloaded >= t.total) { t.downloaded = t.total; t.status = 'completed'; t.speed = 0; }
+          dirty = true;
+        }
+      }
+      if (dirty) renderTasks();
+    }, 800);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['modalDelete', 'modalDetail', 'modalSniffed'].forEach(closeModal);
+        if (document.getElementById('modalAdd').classList.contains('show')) closeAddModal();
+        document.getElementById('quitOverlay').classList.remove('show');
+      }
+    });
+
+    renderTasks();
+    renderMedia();
+  </script>
+</body>
+</html>

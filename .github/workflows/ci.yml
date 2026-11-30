@@ -21,7 +21,7 @@ jobs:
       - run: cargo test
 
   desktop:
-    name: desktop (gpui)
+    name: desktop (eframe)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

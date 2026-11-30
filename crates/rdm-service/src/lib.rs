@@ -8,4 +8,4 @@ mod error;
 mod manager;
 
 pub use error::ServiceError;
-pub use manager::{DownloadManager, ManagerListener};
+pub use manager::{DownloadManager, ManagerListener, MediaToolsStatus};
