@@ -16,31 +16,30 @@
 构建并启动本地测试服务器：
 
 ```powershell
-cd apps/rdm-desktop
-npm ci
-npm run app:build
-npm run smoke:exe
-npm run app:bundle
-npm run smoke:bundle
-npm run smoke:server
+cargo build --release -p rdm-desktop
+node tools/exe-smoke.mjs
+pwsh tools/package.ps1
+node tools/bundle-smoke.mjs
+node tools/smoke-server.mjs
 ```
 
-`smoke:exe` 会在隔离数据目录中驱动真实 release EXE，自动验证首启 URL、Range
+`exe-smoke.mjs` 会在隔离数据目录中驱动真实 release EXE，并通过
+`RDM_SMOKE_CONTROL=1` 打开的 `127.0.0.1:43722` 控制面验证首启 URL、Range
 下载、无 Range 降级、暂停继续、异常恢复、单实例、校验、删除和设置持久化。
 当前共 20 项，并覆盖关闭到托盘及第二实例恢复窗口；运行前需退出其他 RDM 实例。
 
-`smoke:bundle` 会管理解包 MSI，并将 NSIS 静默安装到临时目录后卸载。为避免覆盖
-现有安装，检测到已安装的 RDM 时会拒绝运行。
+`bundle-smoke.mjs` 验收 `target/release/bundle` 中的便携目录，以及（若存在）
+MSI / NSIS 安装包。为避免覆盖现有安装，检测到已安装的 RDM 时会拒绝运行安装包项。
 
 随后启动手工测试服务器；它会打印测试 URL 和每个文件的 SHA-256。保持该窗口运行，在另一个
 PowerShell 窗口启动：
 
 ```powershell
-.\apps\rdm-desktop\src-tauri\target\release\rdm-desktop.exe
+.\target\release\rdm-desktop.exe
 ```
 
 建议使用一个空目录作为下载目录。每项填写 `PASS`、`FAIL` 或 `BLOCKED`，失败时
-记录复现步骤和 `%LOCALAPPDATA%\com.rdm.desktop\logs\rdm.log` 中的相关日志。
+记录复现步骤和 `%LOCALAPPDATA%\RDM\logs\rdm.log` 中的相关日志。
 
 ## 2. 下载核心
 
@@ -87,7 +86,7 @@ http://127.0.0.1:18080/no-range.bin
 URL 接管可使用：
 
 ```powershell
-.\apps\rdm-desktop\src-tauri\target\release\rdm-desktop.exe `
+.\target\release\rdm-desktop.exe `
   "http://127.0.0.1:18080/range.bin"
 ```
 

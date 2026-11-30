@@ -1,7 +1,7 @@
 # RDM
 
-RDM 是一个 Windows HTTP/HTTPS 多连接分段下载管理器,使用 **Rust** 编写,
-桌面界面基于 **Tauri 2 + Svelte 5**。
+RDM 是一个 Windows HTTP/HTTPS 多连接分段下载管理器，使用 **Rust** 编写，
+桌面界面基于 **GPUI**（`gpui-fast` + `gpui-kit`）。
 
 ## 功能
 
@@ -28,7 +28,7 @@ RDM 是一个 Windows HTTP/HTTPS 多连接分段下载管理器,使用 **Rust** 
 │  ├─ rdm-engine     分段下载引擎(tokio):动态分段、续传、限速、SHA-256
 │  └─ rdm-service    下载队列 / 调度器(DownloadManager)
 └─ apps/
-   ├─ rdm-desktop    Svelte 前端(src/)+ Tauri 后端(src-tauri/)
+   ├─ rdm-desktop    GPUI 桌面壳
    └─ rdm-extension  浏览器扩展(MV3):拦截下载交给桌面端
 ```
 
@@ -41,26 +41,29 @@ RDM 是一个 Windows HTTP/HTTPS 多连接分段下载管理器,使用 **Rust** 
 需要 Rust stable(见 `rust-toolchain.toml`)。
 
 ```powershell
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace --exclude rdm-desktop
+cargo clippy --workspace --exclude rdm-desktop --all-targets -- -D warnings
 cargo fmt --check
 ```
 
 ### 桌面应用
 
-需要 Node ≥ 18。Tauri 端的工具链由 `apps/rdm-desktop/src-tauri/rust-toolchain.toml`
-固定(详见该目录 README 的「构建约束」)。
-
 ```powershell
-cd apps/rdm-desktop
-npm install
-npm run app:dev      # 开发(热重载)
-npm run app:build    # 生成自包含 EXE: src-tauri/target/release/rdm-desktop.exe
+cargo run -p rdm-desktop
+cargo build --release -p rdm-desktop
+.\target\release\rdm-desktop.exe
 ```
 
 详见 [`apps/rdm-desktop/README.md`](apps/rdm-desktop/README.md)。
 
 发布前还需按 [`SMOKE_TEST.md`](SMOKE_TEST.md) 在真实 Windows 桌面完成运行期验收。
+
+```powershell
+cargo build --release -p rdm-desktop
+node tools/exe-smoke.mjs
+pwsh tools/package.ps1
+node tools/bundle-smoke.mjs
+```
 
 ### 浏览器扩展
 
@@ -78,7 +81,7 @@ npm run icons       # 重新生成占位图标（可选）
 ## 数据目录
 
 配置、SQLite 数据库默认保存在 `%LOCALAPPDATA%\RDM`,迁移通过 SQLite
-`PRAGMA user_version` 管理。
+`PRAGMA user_version` 管理。日志在 `%LOCALAPPDATA%\RDM\logs\rdm.log`。
 
 当前版本不含 BT、FTP 或 DRM 下载。浏览器扩展通过仅监听 127.0.0.1 的
 本地 HTTP 桥与桌面端协作。

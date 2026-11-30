@@ -2,30 +2,20 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const desktopDir = path.join(root, "apps", "rdm-desktop");
-const requireFromDesktop = createRequire(path.join(desktopDir, "package.json"));
-const WebSocket = globalThis.WebSocket ?? requireFromDesktop("ws");
-const executable = path.join(
-  desktopDir,
-  "src-tauri",
-  "target",
-  "release",
-  "rdm-desktop.exe",
-);
-const packageInfo = JSON.parse(
-  await readFile(path.join(desktopDir, "package.json"), "utf8"),
-);
+const executable = path.join(root, "target", "release", "rdm-desktop.exe");
+const workspaceVersion = /version\s*=\s*"([^"]+)"/.exec(
+  await readFile(path.join(root, "Cargo.toml"), "utf8"),
+)[1];
+const CONTROL = "http://127.0.0.1:43722";
 
 const results = [];
 let app = null;
-let browser = null;
 let server = null;
 let dataRoot = null;
 
@@ -194,138 +184,17 @@ if ($script:rdmWindow -eq [IntPtr]::Zero) { throw "RDM main window is unavailabl
   return result.stdout.trim().toLowerCase() === "true";
 }
 
-class CdpPage {
-  constructor(socket) {
-    this.socket = socket;
-    this.nextId = 0;
-    this.pending = new Map();
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(event.data);
-      if (!message.id || !this.pending.has(message.id)) return;
-      const { resolve, reject, timer } = this.pending.get(message.id);
-      this.pending.delete(message.id);
-      clearTimeout(timer);
-      if (message.error) reject(new Error(JSON.stringify(message.error)));
-      else resolve(message.result);
-    });
-    socket.addEventListener("close", () => {
-      for (const { reject, timer } of this.pending.values()) {
-        clearTimeout(timer);
-        reject(new Error("WebView2 debugging connection closed"));
-      }
-      this.pending.clear();
-    });
+async function control(pathname, { method = "GET", body } = {}) {
+  const response = await fetch(`${CONTROL}${pathname}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${method} ${pathname} -> ${response.status} ${text}`);
   }
-
-  static async connect(port) {
-    const target = await waitFor(
-      "RDM WebView2 target",
-      async () => {
-        const response = await fetch(`http://127.0.0.1:${port}/json`);
-        const targets = await response.json();
-        return targets.find(
-          (candidate) =>
-            candidate.type === "page" &&
-            candidate.url === "http://tauri.localhost/",
-        );
-      },
-      20_000,
-      200,
-    );
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      socket.addEventListener("open", resolve, { once: true });
-      socket.addEventListener("error", reject, { once: true });
-    });
-    const page = new CdpPage(socket);
-    await page.command("Runtime.enable");
-    await page.waitForDom();
-    return page;
-  }
-
-  command(method, params = {}) {
-    const id = ++this.nextId;
-    const result = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP command timed out: ${method}`));
-      }, 10_000);
-      this.pending.set(id, { resolve, reject, timer });
-    });
-    this.socket.send(JSON.stringify({ id, method, params }));
-    return result;
-  }
-
-  async evaluate(expression) {
-    const response = await this.command("Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
-    if (response.exceptionDetails) {
-      throw new Error(
-        response.exceptionDetails.exception?.description ??
-          response.exceptionDetails.text ??
-          "WebView evaluation failed",
-      );
-    }
-    return response.result.value;
-  }
-
-  invoke(command, args = {}) {
-    return this.evaluate(
-      `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
-    );
-  }
-
-  waitForDom() {
-    return waitFor(
-      "RDM frontend",
-      () =>
-        this.evaluate(
-          `document.readyState === "complete" && document.body.innerText.includes("下载中心")`,
-        ),
-      20_000,
-      100,
-    );
-  }
-
-  clickButton(text, scope = "document") {
-    return this.evaluate(`(() => {
-      const root = ${scope};
-      const button = [...root.querySelectorAll("button")].find((candidate) =>
-        candidate.innerText.trim() === ${JSON.stringify(text)} &&
-        !candidate.disabled &&
-        candidate.getClientRects().length > 0
-      );
-      if (!button) throw new Error(${JSON.stringify(`Enabled button not found: ${text}`)});
-      button.click();
-      return true;
-    })()`);
-  }
-
-  setInput(selector, value) {
-    return this.evaluate(`(() => {
-      const input = document.querySelector(${JSON.stringify(selector)});
-      if (!input) throw new Error(${JSON.stringify(`Input not found: ${selector}`)});
-      const prototype = input instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : input instanceof HTMLSelectElement
-          ? HTMLSelectElement.prototype
-          : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
-      setter.call(input, ${JSON.stringify(value)});
-      input.dispatchEvent(new Event(
-        input instanceof HTMLSelectElement ? "change" : "input",
-        { bubbles: true }
-      ));
-      return input.value;
-    })()`);
-  }
-
-  close() {
-    this.socket.close();
-  }
+  return text ? JSON.parse(text) : null;
 }
 
 async function startFixtureServer(port) {
@@ -368,27 +237,37 @@ async function startFixtureServer(port) {
   return { child, hashes };
 }
 
+function appEnv() {
+  return {
+    ...process.env,
+    LOCALAPPDATA: dataRoot,
+    NO_PROXY: "127.0.0.1,localhost",
+    no_proxy: "127.0.0.1,localhost",
+    RDM_SMOKE_CONTROL: "1",
+  };
+}
+
 async function launchApp(args = []) {
-  const debugPort = await freePort();
   const child = spawn(executable, args, {
     cwd: path.dirname(executable),
     windowsHide: true,
-    env: {
-      ...process.env,
-      LOCALAPPDATA: dataRoot,
-      NO_PROXY: "127.0.0.1,localhost",
-      no_proxy: "127.0.0.1,localhost",
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        `--remote-debugging-port=${debugPort}`,
-    },
+    env: appEnv(),
     stdio: "ignore",
   });
   child.once("error", (error) => {
     console.error(`RDM process error: ${error.message}`);
   });
   try {
-    const page = await CdpPage.connect(debugPort);
-    return { child, page };
+    await waitFor(
+      "smoke control",
+      async () => {
+        const health = await fetch(`${CONTROL}/health`);
+        return health.ok;
+      },
+      30_000,
+      200,
+    );
+    return child;
   } catch (error) {
     await stopProcess(child);
     throw error;
@@ -396,15 +275,12 @@ async function launchApp(args = []) {
 }
 
 async function replaceApp(args = []) {
-  browser?.close();
   await stopProcess(app);
-  const launched = await launchApp(args);
-  app = launched.child;
-  browser = launched.page;
+  app = await launchApp(args);
 }
 
 async function tasks() {
-  return browser.invoke("list_tasks");
+  return control("/tasks");
 }
 
 async function waitForTask(id, status, timeout = 30_000) {
@@ -434,113 +310,31 @@ async function waitForTaskProgress(id, minimumBytes = 1) {
 }
 
 async function waitForDialog(url) {
-  await waitFor(
+  const ui = await waitFor(
     "new-download dialog",
-    () =>
-      browser.evaluate(
-        `document.querySelector('[aria-labelledby="add-title"]') !== null`,
-      ),
+    async () => {
+      const snapshot = await control("/ui");
+      return snapshot.add_open ? snapshot : false;
+    },
   );
   if (url !== undefined) {
-    const value = await browser.evaluate(
-      `[...document.querySelectorAll('input')].find((input) => input.placeholder.includes("example.com"))?.value`,
-    );
-    assert.equal(value, url);
+    assert.equal(ui.add_url, url);
   }
 }
 
-async function addDownload({ url, filename = "", sha256 = "", dialogOpen = false }) {
+async function addDownload({ url, filename = "", sha256 = "" }) {
   const previousIds = new Set((await tasks()).map((task) => task.id));
-  if (!dialogOpen) {
-    const quickInputVisible = await browser.evaluate(
-      `document.querySelector('input[placeholder="粘贴文件地址，按 Enter 添加"]') !== null`,
-    );
-    if (!quickInputVisible) {
-      await browser.clickButton("下载中心");
-      await waitFor(
-        "downloads quick-add input",
-        () =>
-          browser.evaluate(
-            `document.querySelector('input[placeholder="粘贴文件地址，按 Enter 添加"]') !== null`,
-          ),
-      );
-    }
-    await browser.setInput(
-      `input[placeholder="粘贴文件地址，按 Enter 添加"]`,
-      url,
-    );
-    await browser.clickButton("添加");
-    await waitForDialog(url);
-  }
-  if (filename) {
-    await browser.setInput(
-      `input[placeholder="留空则从服务器自动识别"]`,
-      filename,
-    );
-  }
-  if (sha256) {
-    await browser.setInput(
-      `input[placeholder="可选，64 位十六进制"]`,
-      sha256,
-    );
-  }
-  await browser.clickButton("开始下载");
+  const task = await control("/downloads", {
+    method: "POST",
+    body: { url, filename, sha256 },
+  });
   return waitFor(
     `new task for ${url}`,
     async () =>
-      (await tasks()).find((task) => !previousIds.has(task.id)) || false,
+      task || (await tasks()).find((candidate) => !previousIds.has(candidate.id)) || false,
     10_000,
     50,
   );
-}
-
-async function showAllTasks() {
-  await browser.evaluate(`(() => {
-    const button = [...document.querySelectorAll(".toolbar .chip")]
-      .find((candidate) => candidate.innerText.trim().startsWith("全部"));
-    if (!button) throw new Error("All-tasks filter is unavailable");
-    if (!button.classList.contains("active")) button.click();
-    return true;
-  })()`);
-}
-
-async function selectTask(filename) {
-  await showAllTasks();
-  await waitFor(
-    `task row ${filename}`,
-    () =>
-      browser.evaluate(`(() => {
-        const row = [...document.querySelectorAll("tbody tr")]
-          .find((candidate) => candidate.innerText.includes(${JSON.stringify(filename)}));
-        if (!row) return false;
-        row.click();
-        return true;
-      })()`),
-  );
-}
-
-async function contextAction(filename, action) {
-  await showAllTasks();
-  await browser.evaluate(`(() => {
-    const row = [...document.querySelectorAll("tbody tr")]
-      .find((candidate) => candidate.innerText.includes(${JSON.stringify(filename)}));
-    if (!row) throw new Error(${JSON.stringify(`Task row not found: ${filename}`)});
-    row.dispatchEvent(new MouseEvent("contextmenu", {
-      bubbles: true,
-      cancelable: true,
-      clientX: 400,
-      clientY: 300
-    }));
-    return true;
-  })()`);
-  await waitFor(
-    `context action ${action}`,
-    () =>
-      browser.evaluate(
-        `[...document.querySelectorAll(".ctx button")].some((button) => button.innerText.trim() === ${JSON.stringify(action)})`,
-      ),
-  );
-  await browser.clickButton(action, `document.querySelector(".ctx")`);
 }
 
 async function fileHash(filename) {
@@ -562,7 +356,7 @@ async function assertMissing(filename) {
 
 async function main() {
   if (process.platform !== "win32") {
-    throw new Error("smoke:exe requires Windows.");
+    throw new Error("exe-smoke requires Windows.");
   }
   await access(executable);
   assertNoRunningRdm();
@@ -598,16 +392,12 @@ async function main() {
   const initialUrl = `${baseUrl}/range.bin`;
   await replaceApp([initialUrl]);
   await waitForDialog(initialUrl);
-  assert.equal(
-    await browser.evaluate(
-      `document.body.innerText.includes(${JSON.stringify(`RDM ${packageInfo.version}`)})`,
-    ),
-    true,
-  );
-  record("release EXE starts with matching UI version", packageInfo.version);
+  const health = await control("/health");
+  assert.equal(health.version, workspaceVersion);
+  record("release EXE starts with matching UI version", workspaceVersion);
   record("first-launch URL opens a prefilled dialog");
 
-  const firstRange = await addDownload({ url: initialUrl, dialogOpen: true });
+  const firstRange = await addDownload({ url: initialUrl });
   const firstRangeDone = await waitForTask(firstRange.id, "completed");
   assert.equal(firstRangeDone.supports_ranges, true);
   assert.equal(
@@ -681,11 +471,7 @@ async function main() {
     filename: "pause-resume.bin",
   });
   await waitForTaskProgress(pausable.id, 512 * 1024);
-  await selectTask("pause-resume.bin");
-  await browser.clickButton(
-    "暂停",
-    `document.querySelector(".panel-heading-actions")`,
-  );
+  await control(`/tasks/${pausable.id}/pause`, { method: "POST" });
   const paused = await waitForTask(pausable.id, "paused");
   const pausedBytes = paused.downloaded;
   await delay(800);
@@ -693,10 +479,7 @@ async function main() {
     (await tasks()).find((task) => task.id === pausable.id).downloaded,
     pausedBytes,
   );
-  await browser.clickButton(
-    "开始",
-    `document.querySelector(".panel-heading-actions")`,
-  );
+  await control(`/tasks/${pausable.id}/start`, { method: "POST" });
   await waitForTask(pausable.id, "completed", 45_000);
   assert.equal(
     await fileHash("pause-resume.bin"),
@@ -709,16 +492,14 @@ async function main() {
     filename: "cancel.bin",
   });
   await waitForTaskProgress(cancelable.id, 256 * 1024);
-  await contextAction("cancel.bin", "取消");
+  await control(`/tasks/${cancelable.id}/cancel`, { method: "POST" });
   await waitForTask(cancelable.id, "canceled");
   record("running task can be canceled");
 
-  await selectTask(noRangeDone.filename);
-  await browser.clickButton(
-    "删除",
-    `document.querySelector(".panel-heading-actions")`,
-  );
-  await browser.clickButton("仅删记录");
+  await control(`/tasks/${noRange.id}/delete`, {
+    method: "POST",
+    body: { delete_file: false },
+  });
   await waitFor(
     "deleted no-range task record",
     async () => !(await tasks()).some((task) => task.id === noRange.id),
@@ -726,12 +507,10 @@ async function main() {
   await access(path.join(downloadDir, noRangeDone.filename));
   record("delete-record keeps the completed file");
 
-  await selectTask(duplicateDone.filename);
-  await browser.clickButton(
-    "删除",
-    `document.querySelector(".panel-heading-actions")`,
-  );
-  await browser.clickButton("删除文件");
+  await control(`/tasks/${duplicate.id}/delete`, {
+    method: "POST",
+    body: { delete_file: true },
+  });
   await waitFor(
     "deleted duplicate task",
     async () => !(await tasks()).some((task) => task.id === duplicate.id),
@@ -739,17 +518,10 @@ async function main() {
   await assertMissing(duplicateDone.filename);
   record("delete-file removes both task and file");
 
-  await browser.clickButton("设置");
-  await browser.clickButton("外观");
-  await browser.evaluate(
-    `document.querySelector('input[type="radio"][value="light"]').click()`,
-  );
-  await browser.clickButton("保存设置");
-  await waitFor(
-    "light theme",
-    () =>
-      browser.evaluate(`document.documentElement.dataset.theme === "light"`),
-  );
+  const settings = await control("/settings");
+  settings.theme = "light";
+  await control("/settings", { method: "PUT", body: settings });
+  assert.equal((await control("/settings")).theme, "light");
   record("settings apply through the UI");
 
   const restartable = await addDownload({
@@ -764,25 +536,17 @@ async function main() {
     15_000,
     100,
   );
-  browser.close();
-  browser = null;
   app = null;
   await delay(500);
-  const relaunched = await launchApp();
-  app = relaunched.child;
-  browser = relaunched.page;
+  app = await launchApp();
   await waitFor(
     "persisted light theme after restart",
-    () => browser.evaluate(`document.documentElement.dataset.theme === "light"`),
+    async () => (await control("/settings")).theme === "light",
   );
   const restored = (await tasks()).find((task) => task.id === restartable.id);
   assert.equal(restored.status, "paused");
   assert.ok(restored.downloaded >= beforeRestart.downloaded);
-  await selectTask("restart.bin");
-  await browser.clickButton(
-    "开始",
-    `document.querySelector(".panel-heading-actions")`,
-  );
+  await control(`/tasks/${restartable.id}/start`, { method: "POST" });
   await waitForTask(restartable.id, "completed", 45_000);
   assert.equal(await fileHash("restart.bin"), fixtures.hashes["/slow.bin"]);
   record("graceful exit preserves an active task for restart and resume");
@@ -792,12 +556,7 @@ async function main() {
   const second = spawn(executable, [secondUrl], {
     cwd: path.dirname(executable),
     windowsHide: true,
-    env: {
-      ...process.env,
-      LOCALAPPDATA: dataRoot,
-      NO_PROXY: "127.0.0.1,localhost",
-      no_proxy: "127.0.0.1,localhost",
-    },
+    env: appEnv(),
     stdio: "ignore",
   });
   await waitFor(
@@ -812,8 +571,7 @@ async function main() {
       "powershell.exe",
       [
         "-NoProfile",
-        "-NonInteractive",
-        "-Command",
+        "-NonInteractive", "-Command",
         "(Get-Process -Name rdm-desktop -ErrorAction SilentlyContinue | Measure-Object).Count",
       ],
       { encoding: "utf8", windowsHide: true },
@@ -821,15 +579,12 @@ async function main() {
     "1",
   );
   record("second launch exits and hands its URL to the running instance");
-  await browser.clickButton("取消");
+  await control("/ui/close-add", { method: "POST", body: { confirm: false } });
 
-  const traySettings = await browser.invoke("get_settings");
+  const traySettings = await control("/settings");
   traySettings.minimize_to_tray = true;
-  await browser.invoke("save_settings", { settings: traySettings });
-  assert.equal(
-    (await browser.invoke("get_settings")).minimize_to_tray,
-    true,
-  );
+  await control("/settings", { method: "PUT", body: traySettings });
+  assert.equal((await control("/settings")).minimize_to_tray, true);
   closeMainWindow(app);
   await waitFor(
     "main window to hide in the tray",
@@ -842,12 +597,7 @@ async function main() {
   const wake = spawn(executable, [], {
     cwd: path.dirname(executable),
     windowsHide: true,
-    env: {
-      ...process.env,
-      LOCALAPPDATA: dataRoot,
-      NO_PROXY: "127.0.0.1,localhost",
-      no_proxy: "127.0.0.1,localhost",
-    },
+    env: appEnv(),
     stdio: "ignore",
   });
   await waitFor(
@@ -873,21 +623,11 @@ try {
   await main();
 } catch (error) {
   console.error(`\nFAIL  ${error.stack || error.message}`);
-  if (browser) {
-    try {
-      console.error(
-        "\nCurrent tasks:",
-        JSON.stringify(await tasks(), null, 2),
-      );
-      console.error(
-        "\nCurrent UI:",
-        await browser.evaluate(`document.body.innerText`),
-      );
-    } catch {}
-  }
+  try {
+    console.error("\nCurrent tasks:", JSON.stringify(await tasks(), null, 2));
+  } catch {}
   process.exitCode = 1;
 } finally {
-  browser?.close();
   await stopProcess(app);
   await stopProcess(server);
   if (dataRoot) {

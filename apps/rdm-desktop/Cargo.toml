@@ -1,0 +1,55 @@
+[package]
+name = "rdm-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RDM 桌面应用（GPUI）"
+
+[lib]
+name = "rdm_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rdm-desktop"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+arboard.workspace = true
+axum.workspace = true
+gpui-kit = { version = "0.7", features = ["gpui-fast"] }
+log.workspace = true
+notify-rust.workspace = true
+opener.workspace = true
+rdm-domain.workspace = true
+rdm-http.workspace = true
+rdm-resolver.workspace = true
+rdm-service.workspace = true
+rdm-storage.workspace = true
+raw-window-handle = "0.6"
+rfd.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+single-instance.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+tray-icon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[package.metadata.packager]
+product-name = "RDM"
+identifier = "com.rdm.desktop"
+out-dir = "../../target/release/bundle"
+resources = ["binaries/ffmpeg.exe"]

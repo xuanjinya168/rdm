@@ -17,34 +17,30 @@ jobs:
         with:
           workspaces: .
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --workspace --exclude rdm-desktop --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude rdm-desktop
 
   desktop:
-    name: desktop (svelte + tauri)
+    name: desktop (gpui)
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: apps/rdm-desktop
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: npm
-          cache-dependency-path: apps/rdm-desktop/package-lock.json
-      # The Tauri crate's toolchain is pinned by src-tauri/rust-toolchain.toml.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/rdm-desktop/src-tauri
-      - run: npm ci
-      - run: npm run version:check
-      - run: npm run tools:check
-      - run: npm run check
-      - run: npm test
-      - run: npm run build
-      - run: npm run app:build
-      - run: npm run smoke:exe
+      - run: node tools/check-version.mjs
+      - run: cargo clippy -p rdm-desktop --all-targets -- -D warnings
+      - run: cargo test -p rdm-desktop
+      - run: cargo build --release -p rdm-desktop
+      - run: node tools/exe-smoke.mjs
 
   extension:
     name: extension (mv3)
@@ -57,6 +53,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      # 扩展无运行时依赖，直接跑纯逻辑单测；并重生成图标确保与提交一致。
       - run: node --test
       - run: node scripts/make-icons.mjs

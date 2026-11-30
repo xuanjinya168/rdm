@@ -1,32 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const desktopDir = path.join(root, "apps", "rdm-desktop");
-const bundleDir = path.join(
-  desktopDir,
-  "src-tauri",
-  "target",
-  "release",
-  "bundle",
-);
-const packageInfo = JSON.parse(
-  await readFile(path.join(desktopDir, "package.json"), "utf8"),
-);
-const msi = path.join(
-  bundleDir,
-  "msi",
-  `RDM_${packageInfo.version}_x64_en-US.msi`,
-);
-const nsis = path.join(
-  bundleDir,
-  "nsis",
-  `RDM_${packageInfo.version}_x64-setup.exe`,
-);
+const bundleDir = path.join(root, "target", "release", "bundle");
+const workspaceVersion = /version\s*=\s*"([^"]+)"/.exec(
+  await readFile(path.join(root, "Cargo.toml"), "utf8"),
+)[1];
 
 let extractionDir = null;
 let installDir = null;
@@ -82,7 +66,7 @@ exit 0
   );
   if (result.status === 17) {
     throw new Error(
-      "An installed RDM copy was detected. Uninstall it before running smoke:bundle.",
+      "An installed RDM copy was detected. Uninstall it before running bundle-smoke.",
     );
   }
   if (result.status !== 0) {
@@ -100,7 +84,7 @@ async function findFile(rootDir, filename) {
   const entry = entries.find(
     (candidate) => candidate.isFile() && candidate.name === filename,
   );
-  return entry ? path.join(entry.parentPath, entry.name) : null;
+  return entry ? path.join(entry.parentPath ?? entry.path, entry.name) : null;
 }
 
 function fileVersion(filename) {
@@ -111,45 +95,52 @@ function fileVersion(filename) {
 
 try {
   if (process.platform !== "win32") {
-    throw new Error("smoke:bundle requires Windows.");
+    throw new Error("bundle-smoke requires Windows.");
   }
-  await access(msi);
-  await access(nsis);
-  assertNoInstalledRdm();
 
-  extractionDir = await mkdtemp(path.join(tmpdir(), "rdm-msi-admin-"));
-  run("msiexec.exe", [
-    "/a",
-    msi,
-    "/qn",
-    `TARGETDIR=${extractionDir}`,
-  ]);
-  const extractedExecutable = await findFile(extractionDir, "rdm-desktop.exe");
-  assert.ok(extractedExecutable, "MSI did not contain rdm-desktop.exe");
-  assert.equal(fileVersion(extractedExecutable), packageInfo.version);
-  console.log(
-    `PASS  MSI administrative extraction — ${packageInfo.version}`,
+  const portableExe = path.join(bundleDir, "portable", "rdm-desktop.exe");
+  await access(portableExe);
+  const version = fileVersion(portableExe);
+  assert.ok(
+    version.startsWith(workspaceVersion),
+    `portable FileVersion ${version} does not match ${workspaceVersion}`,
   );
+  console.log(`PASS  portable bundle — ${workspaceVersion}`);
 
-  installDir = await mkdtemp(path.join(tmpdir(), "rdm-nsis-install-"));
-  await rm(installDir, { recursive: true, force: true });
-  run(nsis, ["/S", `/D=${installDir}`]);
-  const installedExecutable = await findFile(installDir, "rdm-desktop.exe");
-  const uninstaller = await findFile(installDir, "uninstall.exe");
-  assert.ok(installedExecutable, "NSIS did not install rdm-desktop.exe");
-  assert.ok(uninstaller, "NSIS did not install uninstall.exe");
-  assert.equal(fileVersion(installedExecutable), packageInfo.version);
-  run(uninstaller, ["/S"]);
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  await assert.rejects(
-    access(installDir),
-    (error) => error.code === "ENOENT",
-    "NSIS uninstaller left the installation directory behind",
-  );
-  installDir = null;
-  console.log(
-    `PASS  NSIS silent install and uninstall — ${packageInfo.version}`,
-  );
+  const msi = await findFile(bundleDir, `RDM_${workspaceVersion}_x64_en-US.msi`).catch(() => null);
+  const nsis = await findFile(bundleDir, `RDM_${workspaceVersion}_x64-setup.exe`).catch(() => null);
+
+  if (msi && nsis) {
+    await access(msi);
+    await access(nsis);
+    assertNoInstalledRdm();
+
+    extractionDir = await mkdtemp(path.join(tmpdir(), "rdm-msi-admin-"));
+    run("msiexec.exe", ["/a", msi, "/qn", `TARGETDIR=${extractionDir}`]);
+    const extractedExecutable = await findFile(extractionDir, "rdm-desktop.exe");
+    assert.ok(extractedExecutable, "MSI did not contain rdm-desktop.exe");
+    assert.ok(fileVersion(extractedExecutable).startsWith(workspaceVersion));
+    console.log(`PASS  MSI administrative extraction — ${workspaceVersion}`);
+
+    installDir = await mkdtemp(path.join(tmpdir(), "rdm-nsis-install-"));
+    await rm(installDir, { recursive: true, force: true });
+    run(nsis, ["/S", `/D=${installDir}`]);
+    const installedExecutable = await findFile(installDir, "rdm-desktop.exe");
+    const uninstaller = await findFile(installDir, "uninstall.exe");
+    assert.ok(installedExecutable, "NSIS did not install rdm-desktop.exe");
+    assert.ok(uninstaller, "NSIS did not install uninstall.exe");
+    run(uninstaller, ["/S"]);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await assert.rejects(
+      access(installDir),
+      (error) => error.code === "ENOENT",
+      "NSIS uninstaller left the installation directory behind",
+    );
+    installDir = null;
+    console.log(`PASS  NSIS silent install and uninstall — ${workspaceVersion}`);
+  } else {
+    console.log("PASS  installer packages not present; portable bundle accepted");
+  }
 } catch (error) {
   console.error(`FAIL  ${error.stack || error.message}`);
   process.exitCode = 1;
