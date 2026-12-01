@@ -7,7 +7,7 @@ use eframe::egui::{
 use rdm_bridge::SniffedCandidate;
 use rdm_domain::TaskStatus;
 
-use crate::app::{connection_label, display_name, downloadable, RdmApp, CONNECTIONS};
+use crate::app::{connection_label, display_name, downloadable, ActiveModal, RdmApp, CONNECTIONS};
 use crate::format::{format_bytes, status_label};
 use crate::icons;
 use crate::shell;
@@ -19,17 +19,12 @@ use crate::widgets::{
 
 impl RdmApp {
     pub fn render_modals(&mut self, ctx: &egui::Context, p: ThemePalette) {
-        if self.add_dialog.is_some() {
-            self.render_add_modal(ctx, p);
-        }
-        if self.sniffed.is_some() {
-            self.render_sniffed_modal(ctx, p);
-        }
-        if self.detail_task_id.is_some() {
-            self.render_detail_modal(ctx, p);
-        }
-        if !self.delete_targets.is_empty() {
-            self.render_delete_modal(ctx, p);
+        match self.modal {
+            Some(ActiveModal::Add(_)) => self.render_add_modal(ctx, p),
+            Some(ActiveModal::Sniffed(_)) => self.render_sniffed_modal(ctx, p),
+            Some(ActiveModal::Detail(_)) => self.render_detail_modal(ctx, p),
+            Some(ActiveModal::Delete(_)) => self.render_delete_modal(ctx, p),
+            None => {}
         }
         if self.quitting {
             self.render_quitting_overlay(ctx, p);
@@ -39,13 +34,13 @@ impl RdmApp {
     fn render_add_modal(&mut self, ctx: &egui::Context, p: ThemePalette) {
         let mut close = false;
         let mut submit = false;
-        let duplicate_url = self
-            .add_dialog
-            .as_ref()
-            .is_some_and(|dialog| self.has_url(&dialog.url));
+        let duplicate_url = matches!(
+            &self.modal,
+            Some(ActiveModal::Add(dialog)) if self.has_url(&dialog.url)
+        );
 
         let backdrop_clicked = show_modal_backdrop(ctx, "add_modal_backdrop", p, 520.0, |ui| {
-            let Some(dialog) = self.add_dialog.as_mut() else {
+            let Some(ActiveModal::Add(dialog)) = self.modal.as_mut() else {
                 return;
             };
             if modal_header(
@@ -187,7 +182,7 @@ impl RdmApp {
         });
 
         if close || backdrop_clicked {
-            self.close_add_dialog();
+            self.close_modal();
         } else if submit {
             self.submit_add();
         }
@@ -198,7 +193,7 @@ impl RdmApp {
         let mut download_now = false;
 
         let backdrop_clicked = show_modal_backdrop(ctx, "sniffed_modal_backdrop", p, 640.0, |ui| {
-            let Some(state) = self.sniffed.as_mut() else {
+            let Some(ActiveModal::Sniffed(state)) = self.modal.as_mut() else {
                 return;
             };
             let title = state
@@ -367,22 +362,24 @@ impl RdmApp {
         });
 
         if close || backdrop_clicked {
-            self.close_sniffed_modal();
+            self.close_modal();
         } else if download_now {
             self.download_sniffed();
         }
     }
 
     fn render_detail_modal(&mut self, ctx: &egui::Context, p: ThemePalette) {
-        let Some(task_id) = self.detail_task_id.clone() else {
+        let Some(ActiveModal::Detail(task_id)) = self.modal.as_ref() else {
             return;
         };
+        let task_id = task_id.clone();
         let Some(task) = self.tasks.iter().find(|t| t.id == task_id).cloned() else {
-            self.detail_task_id = None;
+            self.close_modal();
             return;
         };
 
         let mut close = false;
+        let mut open_proxy_settings = false;
         let mut copied: Option<(&'static str, String)> = None;
         let mut reveal = false;
 
@@ -476,9 +473,7 @@ impl RdmApp {
                         .is_some_and(|e| e.starts_with("代理初始化失败"))
                         && soft_btn(ui, "打开代理设置", p).clicked()
                     {
-                        self.settings_draft.section = crate::app::SettingsSection::Network;
-                        self.open_settings_page();
-                        close = true;
+                        open_proxy_settings = true;
                     }
                     if soft_btn(ui, "打开目录", p).clicked() {
                         reveal = true;
@@ -489,18 +484,26 @@ impl RdmApp {
 
         if let Some((msg, text)) = copied {
             ctx.copy_text(text);
-            self.show_toast(msg);
+            self.toast_success(msg);
         }
         if reveal {
             shell::reveal_task(&task);
         }
-        if close || backdrop_clicked {
-            self.detail_task_id = None;
+        if open_proxy_settings {
+            self.settings_draft.section = crate::app::SettingsSection::Network;
+            self.open_settings_page();
+            // 显式跳转到代理设置时直接收起弹窗，避免 pop_next_bridge_prompt 把用户拉回下载页。
+            self.modal = None;
+        } else if close || backdrop_clicked {
+            self.close_modal();
         }
     }
 
     fn render_delete_modal(&mut self, ctx: &egui::Context, p: ThemePalette) {
-        let targets = self.delete_targets.clone();
+        let Some(ActiveModal::Delete(delete_state)) = self.modal.as_ref() else {
+            return;
+        };
+        let targets = delete_state.targets.clone();
         let count = targets.len();
         let title = if count == 1 {
             "删除任务".to_string()
@@ -510,6 +513,9 @@ impl RdmApp {
         let mut decision: Option<Option<bool>> = None;
 
         let backdrop_clicked = show_modal_backdrop(ctx, "delete_modal_backdrop", p, 450.0, |ui| {
+            let Some(ActiveModal::Delete(delete_state)) = self.modal.as_mut() else {
+                return;
+            };
             if modal_header(ui, &title, "默认仅删除任务记录。", p) {
                 decision = Some(None);
             }
@@ -549,16 +555,16 @@ impl RdmApp {
             ui.add_space(12.0);
             hairline_divider(ui, p);
             ui.add_space(8.0);
-            ui.checkbox(&mut self.delete_with_files, "同时删除此任务创建的本地文件");
+            ui.checkbox(&mut delete_state.with_files, "同时删除此任务创建的本地文件");
             aligned_row(ui, 32.0, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let confirm = if self.delete_with_files {
+                    let confirm = if delete_state.with_files {
                         danger_btn(ui, "删除记录及文件", p)
                     } else {
                         primary_btn(ui, "仅删记录", p)
                     };
                     if confirm.clicked() {
-                        decision = Some(Some(self.delete_with_files));
+                        decision = Some(Some(delete_state.with_files));
                     }
                     if soft_btn(ui, "取消", p).clicked() {
                         decision = Some(None);
@@ -568,10 +574,10 @@ impl RdmApp {
         });
 
         if backdrop_clicked && decision.is_none() {
-            self.delete_targets.clear();
+            self.close_modal();
         } else if let Some(choice) = decision {
             match choice {
-                None => self.delete_targets.clear(),
+                None => self.close_modal(),
                 Some(with_file) => self.confirm_delete(with_file),
             }
         }

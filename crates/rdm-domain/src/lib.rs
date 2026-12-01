@@ -11,5 +11,6 @@ pub mod models;
 pub mod segments;
 pub mod validation;
 
+pub use config::ProxyConfig;
 pub use error::CoreError;
 pub use models::{DownloadTask, Segment, TaskStatus};

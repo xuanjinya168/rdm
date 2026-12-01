@@ -3,12 +3,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Modifiers, Pos2, Rect,
-    Sense, Stroke, StrokeKind, Vec2,
+    self, Align, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Pos2, Rect, Stroke,
+    StrokeKind, Vec2,
 };
 use rdm_bridge::{BridgeCommand, SniffedCandidate, SniffedMedia};
 use rdm_domain::config::{AppSettings, SettingsStore};
@@ -22,9 +22,8 @@ use crate::forms::{validate_download, validate_settings, DownloadForm, SettingsF
 use crate::session::{self, wake_ui, RepaintHandle, Session};
 use crate::shell;
 use crate::tasks::{can_delete, matches_filter, merge_task_snapshots, TaskFilter};
-use crate::theme::{self, apply_theme, configure_fonts, ThemeMode, ThemePalette};
+use crate::theme::{apply_theme, configure_fonts, ThemeMode, ThemePalette};
 use crate::updater::{self, Updater};
-use crate::widgets;
 use crate::window;
 
 pub const APP_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -34,25 +33,58 @@ pub const ACTIVE_LIMITS: [i64; 9] = [1, 2, 3, 4, 5, 8, 10, 15, 20];
 pub const RETRIES: [i64; 9] = [0, 1, 2, 3, 4, 5, 8, 10, 20];
 pub const SPEEDS_KB: [i64; 9] = [0, 512, 1024, 2048, 5120, 10240, 20480, 51200, 102400];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Downloads,
     Media,
     Settings,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsSection {
     Downloads,
     Network,
     Appearance,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MessageKind {
     Info,
     Error,
     Success,
+}
+
+#[derive(Clone)]
+pub struct ToastState {
+    pub message: String,
+    pub kind: MessageKind,
+    pub created_at: Instant,
+}
+
+pub struct MediaState {
+    pub url: String,
+    pub save_dir: String,
+    pub loading: bool,
+    pub inflight: Option<String>,
+    pub message: String,
+    pub kind: MessageKind,
+    pub post: Option<ResolvedPost>,
+    pub queued: HashSet<usize>,
+}
+
+impl MediaState {
+    pub fn new(download_dir: String) -> Self {
+        Self {
+            url: String::new(),
+            save_dir: download_dir,
+            loading: false,
+            inflight: None,
+            message: String::new(),
+            kind: MessageKind::Info,
+            post: None,
+            queued: HashSet::new(),
+        }
+    }
 }
 
 pub struct SniffedUi {
@@ -74,6 +106,19 @@ pub struct AddDialogState {
     pub referrer: String,
     pub error: String,
     pub focus_url: bool,
+}
+
+pub struct DeleteDialogState {
+    pub targets: Vec<DownloadTask>,
+    pub with_files: bool,
+}
+
+/// 同一时刻仅允许展示一个模态确认窗，从类型层面避免遮罩叠层与互斥漏判。
+pub enum ActiveModal {
+    Add(AddDialogState),
+    Sniffed(SniffedUi),
+    Detail(String),
+    Delete(DeleteDialogState),
 }
 
 pub struct SettingsDraft {
@@ -118,6 +163,53 @@ impl SettingsDraft {
             error: String::new(),
         }
     }
+
+    /// 组合“当前草稿中的非代理参数 + 已生效的代理参数”，用于即改即存。
+    fn non_proxy_form(&self, current: &AppSettings) -> SettingsForm {
+        SettingsForm {
+            download_dir: self.download_dir.clone(),
+            max_active: self.max_active,
+            connections: self.connections,
+            retry: self.retry,
+            speed_kb: self.speed_kb,
+            clipboard: self.clipboard,
+            tray: self.tray,
+            hls_transcode: self.hls_transcode,
+            auto_check_update: self.auto_check_update,
+            theme: self.theme.as_str().to_string(),
+            proxy_enabled: current.proxy_enabled,
+            proxy_url: current.proxy_url.clone(),
+            proxy_username: current.proxy_username.clone(),
+            proxy_password: current.proxy_password.clone(),
+        }
+    }
+
+    /// 组合“已生效的非代理参数 + 当前草稿中的代理参数”，用于显式应用网络代理。
+    fn proxy_form(&self, current: &AppSettings) -> SettingsForm {
+        SettingsForm {
+            download_dir: current.download_dir.clone(),
+            max_active: current.max_active_downloads,
+            connections: current.default_connections,
+            retry: current.retry_count,
+            speed_kb: current.speed_limit_bytes / 1024,
+            clipboard: current.clipboard_monitoring,
+            tray: current.minimize_to_tray,
+            hls_transcode: current.hls_transcode,
+            auto_check_update: current.auto_check_update,
+            theme: current.theme.clone(),
+            proxy_enabled: self.proxy_enabled,
+            proxy_url: self.proxy_url.clone(),
+            proxy_username: self.proxy_username.clone(),
+            proxy_password: self.proxy_password.clone(),
+        }
+    }
+
+    fn sync_proxy_from(&mut self, settings: &AppSettings) {
+        self.proxy_enabled = settings.proxy_enabled;
+        self.proxy_url = settings.proxy_url.clone();
+        self.proxy_username = settings.proxy_username.clone();
+        self.proxy_password = settings.proxy_password.clone();
+    }
 }
 
 pub struct RdmApp {
@@ -143,25 +235,13 @@ pub struct RdmApp {
     pub pending_clipboard: Option<String>,
     pub pending_bridge: VecDeque<BridgeCommand>,
 
-    pub media_url: String,
-    pub media_save_dir: String,
-    pub media_loading: bool,
-    pub media_inflight: Option<String>,
-    pub media_message: String,
-    pub media_kind: MessageKind,
-    pub post: Option<ResolvedPost>,
-    pub queued_media: HashSet<usize>,
-
-    pub add_dialog: Option<AddDialogState>,
-    pub sniffed: Option<SniffedUi>,
-    pub detail_task_id: Option<String>,
-    pub delete_with_files: bool,
-    pub delete_targets: Vec<DownloadTask>,
+    pub media: MediaState,
+    pub modal: Option<ActiveModal>,
     pub settings_draft: SettingsDraft,
     pub proxy_dirty: bool,
     pub updater: Updater,
 
-    pub toast: Option<(String, Instant)>,
+    pub toast: Option<ToastState>,
     pub window_hidden_to_tray: bool,
     pub quitting: bool,
     pub really_quit: bool,
@@ -180,7 +260,7 @@ impl RdmApp {
 
         let tasks = session.manager.all_tasks();
         let settings_draft = SettingsDraft::from_settings(&session.settings);
-        let media_save_dir = session.settings.download_dir.clone();
+        let media = MediaState::new(session.settings.download_dir.clone());
         let launch_url = session.launch_url;
         // UX-02：启动时先记录当前剪贴板内容，避免把启动前已存在的旧链接误抓出来。
         let initial_clipboard = read_clipboard_text().unwrap_or_default();
@@ -205,19 +285,8 @@ impl RdmApp {
             quick_url: String::new(),
             pending_clipboard: None,
             pending_bridge: VecDeque::new(),
-            media_url: String::new(),
-            media_save_dir,
-            media_loading: false,
-            media_inflight: None,
-            media_message: String::new(),
-            media_kind: MessageKind::Info,
-            post: None,
-            queued_media: HashSet::new(),
-            add_dialog: None,
-            sniffed: None,
-            detail_task_id: None,
-            delete_with_files: false,
-            delete_targets: Vec::new(),
+            media,
+            modal: None,
             settings_draft,
             proxy_dirty: false,
             updater: Updater::default(),
@@ -235,8 +304,24 @@ impl RdmApp {
         app
     }
 
-    pub fn show_toast(&mut self, message: impl Into<String>) {
-        self.toast = Some((message.into(), Instant::now()));
+    pub fn show_toast(&mut self, kind: MessageKind, message: impl Into<String>) {
+        self.toast = Some(ToastState {
+            message: message.into(),
+            kind,
+            created_at: Instant::now(),
+        });
+    }
+
+    pub fn toast_info(&mut self, message: impl Into<String>) {
+        self.show_toast(MessageKind::Info, message);
+    }
+
+    pub fn toast_success(&mut self, message: impl Into<String>) {
+        self.show_toast(MessageKind::Success, message);
+    }
+
+    pub fn toast_error(&mut self, message: impl Into<String>) {
+        self.show_toast(MessageKind::Error, message);
     }
 
     pub fn active_summary(&self) -> (usize, f64) {
@@ -257,7 +342,7 @@ impl RdmApp {
             connections = 8;
         }
         self.page = Page::Downloads;
-        self.add_dialog = Some(AddDialogState {
+        self.modal = Some(ActiveModal::Add(AddDialogState {
             url: url.to_string(),
             destination: self.settings.download_dir.clone(),
             filename: filename.to_string(),
@@ -266,14 +351,18 @@ impl RdmApp {
             referrer: referrer.to_string(),
             error: String::new(),
             focus_url: true,
-        });
+        }));
+    }
+
+    pub fn open_detail(&mut self, task_id: String) {
+        self.modal = Some(ActiveModal::Detail(task_id));
     }
 
     /// UX-08：快速添加一步直下（使用默认目录与连接数）；需要自定义参数时走「新建…」(Ctrl+N)。
     pub fn quick_add(&mut self) {
         let url = self.quick_url.trim().to_string();
         if !is_http_url(&url) {
-            self.show_toast("请输入有效的 HTTP 或 HTTPS 地址。");
+            self.toast_error("请输入有效的 HTTP 或 HTTPS 地址。");
             return;
         }
         let dest = self.settings.download_dir.clone();
@@ -286,25 +375,20 @@ impl RdmApp {
                 if matches!(self.filter, TaskFilter::Completed | TaskFilter::Other) {
                     self.filter = TaskFilter::All;
                 }
-                self.show_toast("已直接开始下载");
+                self.toast_success("已直接开始下载");
             }
-            Err(error) => self.show_toast(format!("添加失败：{error}")),
+            Err(error) => self.toast_error(format!("添加失败：{error}")),
         }
     }
 
-    pub fn close_add_dialog(&mut self) {
-        self.add_dialog = None;
+    pub fn close_modal(&mut self) {
+        self.modal = None;
         self.pop_next_bridge_prompt();
     }
 
-    pub fn close_sniffed_modal(&mut self) {
-        self.sniffed = None;
-        self.pop_next_bridge_prompt();
-    }
-
-    /// UX-09：依次弹出排队中的浏览器扩展请求，避免覆盖用户正在编辑的确认弹窗。
+    /// UX-09：依次弹出排队中的浏览器扩展请求，避免覆盖用户正在操作的弹窗。
     pub fn pop_next_bridge_prompt(&mut self) {
-        if self.add_dialog.is_some() || self.sniffed.is_some() {
+        if self.modal.is_some() {
             return;
         }
         while let Some(cmd) = self.pending_bridge.pop_front() {
@@ -334,7 +418,7 @@ impl RdmApp {
             .filter(|(_, item)| downloadable(item))
             .map(|(index, _)| index)
             .collect();
-        self.sniffed = Some(SniffedUi {
+        self.modal = Some(ActiveModal::Sniffed(SniffedUi {
             title: media.page_title,
             page_url: media.page_url,
             save_dir: self.settings.download_dir.clone(),
@@ -342,12 +426,12 @@ impl RdmApp {
             selected,
             queued: HashSet::new(),
             message: String::new(),
-        });
+        }));
         self.page = Page::Downloads;
     }
 
     pub fn submit_add(&mut self) {
-        let Some(dialog) = self.add_dialog.as_ref() else {
+        let Some(ActiveModal::Add(dialog)) = self.modal.as_ref() else {
             return;
         };
         let form = DownloadForm {
@@ -361,7 +445,7 @@ impl RdmApp {
         let value = match validate_download(&form) {
             Ok(value) => value,
             Err(error) => {
-                if let Some(dialog) = self.add_dialog.as_mut() {
+                if let Some(ActiveModal::Add(dialog)) = self.modal.as_mut() {
                     dialog.error = error;
                 }
                 return;
@@ -377,15 +461,15 @@ impl RdmApp {
         ) {
             Ok(task) => {
                 self.upsert(task);
-                self.add_dialog = None;
+                self.modal = None;
                 if matches!(self.filter, TaskFilter::Completed | TaskFilter::Other) {
                     self.filter = TaskFilter::All;
                 }
-                self.show_toast("已添加到下载队列");
+                self.toast_success("已添加到下载队列");
                 self.pop_next_bridge_prompt();
             }
             Err(error) => {
-                if let Some(dialog) = self.add_dialog.as_mut() {
+                if let Some(ActiveModal::Add(dialog)) = self.modal.as_mut() {
                     dialog.error = error.to_string();
                 }
             }
@@ -475,7 +559,7 @@ impl RdmApp {
             .map(|task| task.id.clone())
             .collect();
         if completed_ids.is_empty() {
-            self.show_toast("当前没有可清理的已完成记录");
+            self.toast_info("当前没有可清理的已完成记录");
             return;
         }
         let mut removed = HashSet::new();
@@ -489,14 +573,10 @@ impl RdmApp {
         if self.focused.as_ref().is_some_and(|id| removed.contains(id)) {
             self.focused = None;
         }
-        if self
-            .detail_task_id
-            .as_ref()
-            .is_some_and(|id| removed.contains(id))
-        {
-            self.detail_task_id = None;
+        if matches!(&self.modal, Some(ActiveModal::Detail(id)) if removed.contains(id)) {
+            self.modal = None;
         }
-        self.show_toast(format!(
+        self.toast_success(format!(
             "已清理 {} 条已完成记录（保留本地文件）",
             removed.len()
         ));
@@ -549,22 +629,30 @@ impl RdmApp {
             }
         }
         if failed > 0 {
-            self.show_toast(format!("{failed} 个任务操作失败。"));
+            self.toast_error(format!("{failed} 个任务操作失败。"));
         }
     }
 
     pub fn request_delete(&mut self, tasks: Vec<DownloadTask>) {
         let deletable: Vec<_> = tasks.into_iter().filter(can_delete).collect();
         if deletable.is_empty() {
-            self.show_toast("请先暂停或取消任务再删除。");
+            self.toast_error("请先暂停或取消任务再删除。");
             return;
         }
-        self.delete_with_files = false;
-        self.delete_targets = deletable;
+        self.modal = Some(ActiveModal::Delete(DeleteDialogState {
+            targets: deletable,
+            with_files: false,
+        }));
     }
 
     pub fn confirm_delete(&mut self, with_file: bool) {
-        let targets = std::mem::take(&mut self.delete_targets);
+        let targets = match self.modal.take() {
+            Some(ActiveModal::Delete(state)) => state.targets,
+            other => {
+                self.modal = other;
+                return;
+            }
+        };
         let mut removed = HashSet::new();
         let mut errors = Vec::new();
         for task in targets {
@@ -581,22 +669,16 @@ impl RdmApp {
         if self.focused.as_ref().is_some_and(|id| removed.contains(id)) {
             self.focused = None;
         }
-        if self
-            .detail_task_id
-            .as_ref()
-            .is_some_and(|id| removed.contains(id))
-        {
-            self.detail_task_id = None;
-        }
         if let Some(first) = errors.first() {
-            self.show_toast(format!("{} 个任务删除失败。{first}", errors.len()));
+            self.toast_error(format!("{} 个任务删除失败。{first}", errors.len()));
         } else if !removed.is_empty() {
-            self.show_toast(if with_file {
+            self.toast_success(if with_file {
                 "已删除任务及本地文件"
             } else {
                 "已删除任务记录"
             });
         }
+        self.pop_next_bridge_prompt();
     }
 
     /// UX-04：切回设置页保留未应用的代理草稿，不再静默重置。
@@ -612,30 +694,12 @@ impl RdmApp {
 
         let mut updated = self.settings.clone();
         updated.theme = next.as_str().to_string();
-        if let Ok(saved) = self.settings_store.save(&updated) {
-            self.manager.update_settings(saved.clone());
-            self.settings = saved;
-        }
+        let _ = self.persist_settings(ctx, &updated);
     }
 
     /// UX-04：下载参数、开关和主题改动即刻落盘，不受未提交代理草稿阻塞。
     pub fn save_instant_settings(&mut self, ctx: &egui::Context) {
-        let form = SettingsForm {
-            download_dir: self.settings_draft.download_dir.clone(),
-            max_active: self.settings_draft.max_active,
-            connections: self.settings_draft.connections,
-            retry: self.settings_draft.retry,
-            speed_kb: self.settings_draft.speed_kb,
-            clipboard: self.settings_draft.clipboard,
-            tray: self.settings_draft.tray,
-            hls_transcode: self.settings_draft.hls_transcode,
-            auto_check_update: self.settings_draft.auto_check_update,
-            theme: self.settings_draft.theme.as_str().to_string(),
-            proxy_enabled: self.settings.proxy_enabled,
-            proxy_url: self.settings.proxy_url.clone(),
-            proxy_username: self.settings.proxy_username.clone(),
-            proxy_password: self.settings.proxy_password.clone(),
-        };
+        let form = self.settings_draft.non_proxy_form(&self.settings);
         let draft = match validate_settings(&form) {
             Ok(draft) => draft,
             Err(error) => {
@@ -643,20 +707,12 @@ impl RdmApp {
                 return;
             }
         };
-        let old_dir = self.settings.download_dir.clone();
-        match self.settings_store.save(&draft) {
-            Ok(saved) => {
-                self.manager.update_settings(saved.clone());
-                self.theme_mode = ThemeMode::from_setting(&saved.theme);
-                apply_theme(ctx, ThemePalette::from_mode(self.theme_mode));
-                if self.media_save_dir == old_dir {
-                    self.media_save_dir = saved.download_dir.clone();
-                }
-                self.settings = saved;
+        match self.persist_settings(ctx, &draft) {
+            Ok(()) => {
                 self.settings_draft.error.clear();
-                self.show_toast("设置已自动保存");
+                self.toast_success("设置已自动保存");
             }
-            Err(error) => self.settings_draft.error = error.to_string(),
+            Err(error) => self.settings_draft.error = error,
         }
     }
 
@@ -665,19 +721,13 @@ impl RdmApp {
         if !self.settings_draft.proxy_enabled {
             let mut updated = self.settings.clone();
             updated.proxy_enabled = false;
-            let old_proxy = session::proxy_from(&self.settings);
-            match self.settings_store.save(&updated) {
-                Ok(saved) => {
-                    self.manager.update_settings(saved.clone());
-                    if session::proxy_from(&saved) != old_proxy {
-                        self.rebuild_resolvers(&saved);
-                    }
-                    self.settings = saved;
+            match self.persist_settings(ctx, &updated) {
+                Ok(()) => {
                     self.settings_draft.error.clear();
                     self.refresh_proxy_dirty();
-                    self.show_toast("代理已关闭");
+                    self.toast_success("代理已关闭");
                 }
-                Err(error) => self.settings_draft.error = error.to_string(),
+                Err(error) => self.settings_draft.error = error,
             }
         } else if self.settings_draft.proxy_url.trim().is_empty() {
             self.proxy_dirty = true;
@@ -689,22 +739,7 @@ impl RdmApp {
 
     /// UX-04：校验并应用网络代理表单（代理地址、用户名、密码与开关）。
     pub fn apply_proxy_settings(&mut self, ctx: &egui::Context) {
-        let form = SettingsForm {
-            download_dir: self.settings.download_dir.clone(),
-            max_active: self.settings.max_active_downloads,
-            connections: self.settings.default_connections,
-            retry: self.settings.retry_count,
-            speed_kb: self.settings.speed_limit_bytes / 1024,
-            clipboard: self.settings.clipboard_monitoring,
-            tray: self.settings.minimize_to_tray,
-            hls_transcode: self.settings.hls_transcode,
-            auto_check_update: self.settings.auto_check_update,
-            theme: self.settings.theme.clone(),
-            proxy_enabled: self.settings_draft.proxy_enabled,
-            proxy_url: self.settings_draft.proxy_url.clone(),
-            proxy_username: self.settings_draft.proxy_username.clone(),
-            proxy_password: self.settings_draft.proxy_password.clone(),
-        };
+        let form = self.settings_draft.proxy_form(&self.settings);
         let draft = match validate_settings(&form) {
             Ok(draft) => draft,
             Err(error) => {
@@ -713,36 +748,22 @@ impl RdmApp {
                 return;
             }
         };
-        let old_proxy = session::proxy_from(&self.settings);
-        match self.settings_store.save(&draft) {
-            Ok(saved) => {
-                self.manager.update_settings(saved.clone());
-                if session::proxy_from(&saved) != old_proxy {
-                    self.rebuild_resolvers(&saved);
-                }
-                self.theme_mode = ThemeMode::from_setting(&saved.theme);
-                apply_theme(ctx, ThemePalette::from_mode(self.theme_mode));
-                self.settings = saved;
-                self.settings_draft.proxy_enabled = self.settings.proxy_enabled;
-                self.settings_draft.proxy_url = self.settings.proxy_url.clone();
-                self.settings_draft.proxy_username = self.settings.proxy_username.clone();
-                self.settings_draft.proxy_password = self.settings.proxy_password.clone();
+        match self.persist_settings(ctx, &draft) {
+            Ok(()) => {
+                self.settings_draft.sync_proxy_from(&self.settings);
                 self.proxy_dirty = false;
                 self.settings_draft.error.clear();
-                self.show_toast("代理配置已应用");
+                self.toast_success("代理配置已应用");
             }
-            Err(error) => self.settings_draft.error = error.to_string(),
+            Err(error) => self.settings_draft.error = error,
         }
     }
 
     pub fn reset_proxy_draft(&mut self) {
-        self.settings_draft.proxy_enabled = self.settings.proxy_enabled;
-        self.settings_draft.proxy_url = self.settings.proxy_url.clone();
-        self.settings_draft.proxy_username = self.settings.proxy_username.clone();
-        self.settings_draft.proxy_password = self.settings.proxy_password.clone();
+        self.settings_draft.sync_proxy_from(&self.settings);
         self.settings_draft.error.clear();
         self.proxy_dirty = false;
-        self.show_toast("已还原代理草稿");
+        self.toast_success("已还原代理草稿");
     }
 
     pub fn refresh_proxy_dirty(&mut self) {
@@ -752,32 +773,66 @@ impl RdmApp {
             || self.settings_draft.proxy_password != self.settings.proxy_password;
     }
 
+    /// 将校验通过的设置持久化到磁盘，并同步给管理器、媒体解析器与界面主题。
+    fn persist_settings(
+        &mut self,
+        ctx: &egui::Context,
+        candidate: &AppSettings,
+    ) -> Result<(), String> {
+        let old_dir = self.settings.download_dir.clone();
+        let old_proxy = self.settings.proxy_config();
+        let saved = self
+            .settings_store
+            .save(candidate)
+            .map_err(|error| error.to_string())?;
+        self.manager.update_settings(saved.clone());
+        if saved.proxy_config() != old_proxy {
+            self.rebuild_resolvers(&saved);
+        }
+        self.theme_mode = ThemeMode::from_setting(&saved.theme);
+        apply_theme(ctx, ThemePalette::from_mode(self.theme_mode));
+        if self.media.save_dir == old_dir {
+            self.media.save_dir = saved.download_dir.clone();
+        }
+        self.settings = saved;
+        Ok(())
+    }
+
+    fn lock_resolvers(&self) -> MutexGuard<'_, Arc<ResolverRegistry>> {
+        self.resolvers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn rebuild_resolvers(&self, saved: &AppSettings) {
-        match ResolverRegistry::new(session::proxy_from(saved)) {
-            Ok(registry) => *self.resolvers.lock().unwrap() = Arc::new(registry),
+        match ResolverRegistry::new(saved.proxy_config()) {
+            Ok(registry) => *self.lock_resolvers() = Arc::new(registry),
             Err(error) => log::error!("Failed to rebuild media resolvers: {error}"),
         }
     }
 
     pub fn resolve_media(&mut self) {
-        let url = self.media_url.trim().to_string();
+        let url = self.media.url.trim().to_string();
         if !is_http_url(&url) {
-            self.media_message = "请输入有效的网页或媒体地址。".to_string();
-            self.media_kind = MessageKind::Error;
+            self.media.message = "请输入有效的网页或媒体地址。".to_string();
+            self.media.kind = MessageKind::Error;
             return;
         }
-        self.media_loading = true;
-        self.media_inflight = Some(url.clone());
-        self.media_message = "正在解析链接…".to_string();
-        self.media_kind = MessageKind::Info;
-        self.post = None;
-        self.queued_media.clear();
+        self.media.loading = true;
+        self.media.inflight = Some(url.clone());
+        self.media.message = "正在解析链接…".to_string();
+        self.media.kind = MessageKind::Info;
+        self.media.post = None;
+        self.media.queued.clear();
         let resolvers = Arc::clone(&self.resolvers);
         let tx = self.event_tx.clone();
         let repaint = Arc::clone(&self.repaint);
         std::thread::spawn(move || {
             let result = session::runtime().block_on(async {
-                let registry = resolvers.lock().unwrap().clone();
+                let registry = resolvers
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
                 registry
                     .resolve(&url)
                     .await
@@ -789,43 +844,33 @@ impl RdmApp {
     }
 
     pub fn download_sniffed(&mut self) {
-        let Some(state) = self.sniffed.as_ref() else {
+        let Some(ActiveModal::Sniffed(state)) = self.modal.as_ref() else {
             return;
         };
         let save_dir = state.save_dir.clone();
-        let targets: Vec<usize> = state
+        let fallback_referrer = state.page_url.clone();
+        let targets: Vec<(usize, SniffedCandidate)> = state
             .selected
             .iter()
             .copied()
             .filter(|index| !state.queued.contains(index))
+            .filter_map(|index| state.items.get(index).cloned().map(|item| (index, item)))
             .collect();
         let mut ok = 0;
         let mut failed = 0;
-        for index in targets {
-            let Some(item) = self
-                .sniffed
-                .as_ref()
-                .and_then(|state| state.items.get(index))
-                .cloned()
-            else {
-                continue;
-            };
+        for (index, item) in targets {
             if !downloadable(&item) {
                 continue;
             }
             let referrer = item
                 .page_url
                 .clone()
-                .or_else(|| {
-                    self.sniffed
-                        .as_ref()
-                        .and_then(|state| state.page_url.clone())
-                })
+                .or_else(|| fallback_referrer.clone())
                 .unwrap_or_default();
             let filename = item.filename.clone().unwrap_or_default();
             match self.enqueue_to(&item.url, &filename, &referrer, &save_dir) {
                 Ok(()) => {
-                    if let Some(state) = self.sniffed.as_mut() {
+                    if let Some(ActiveModal::Sniffed(state)) = self.modal.as_mut() {
                         state.queued.insert(index);
                         state.selected.remove(&index);
                     }
@@ -835,14 +880,14 @@ impl RdmApp {
             }
         }
         if ok > 0 && failed == 0 {
-            self.sniffed = None;
+            self.modal = None;
             self.page = Page::Downloads;
             if matches!(self.filter, TaskFilter::Completed | TaskFilter::Other) {
                 self.filter = TaskFilter::All;
             }
-            self.show_toast(format!("已将 {ok} 项加入下载中心"));
+            self.toast_success(format!("已将 {ok} 项加入下载中心"));
             self.pop_next_bridge_prompt();
-        } else if let Some(state) = self.sniffed.as_mut() {
+        } else if let Some(ActiveModal::Sniffed(state)) = self.modal.as_mut() {
             state.message = if failed == 0 {
                 format!("已将 {ok} 项加入下载中心。")
             } else {
@@ -858,7 +903,7 @@ impl RdmApp {
                 self.begin_shutdown();
             }
             Err(error) => {
-                self.show_toast(format!("启动更新安装失败：{error:#}"));
+                self.toast_error(format!("启动更新安装失败：{error:#}"));
             }
         }
     }
@@ -888,10 +933,10 @@ impl RdmApp {
                     self.window_hidden_to_tray = false;
                     window::restore_main_window();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    if self.add_dialog.is_some() || self.sniffed.is_some() {
+                    if self.modal.is_some() {
                         self.pending_bridge
                             .push_back(BridgeCommand::ExternalDownload(download));
-                        self.show_toast(format!(
+                        self.toast_info(format!(
                             "当前有未关闭弹窗，扩展请求已排入待确认队列（{}）",
                             self.pending_bridge.len()
                         ));
@@ -907,10 +952,10 @@ impl RdmApp {
                     self.window_hidden_to_tray = false;
                     window::restore_main_window();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    if self.add_dialog.is_some() || self.sniffed.is_some() {
+                    if self.modal.is_some() {
                         self.pending_bridge
                             .push_back(BridgeCommand::SniffedMedia(media));
-                        self.show_toast(format!(
+                        self.toast_info(format!(
                             "当前有未关闭弹窗，嗅探媒体已排入待确认队列（{}）",
                             self.pending_bridge.len()
                         ));
@@ -919,23 +964,23 @@ impl RdmApp {
                     }
                 }
                 AppEvent::MediaResolved { url, result } => {
-                    if self.media_inflight.as_deref() != Some(url.as_str()) {
+                    if self.media.inflight.as_deref() != Some(url.as_str()) {
                         continue;
                     }
-                    self.media_loading = false;
-                    self.media_inflight = None;
+                    self.media.loading = false;
+                    self.media.inflight = None;
                     match result {
                         Ok(post) => {
                             let count = post.media.len();
-                            self.post = Some(post);
-                            self.queued_media.clear();
-                            self.media_message = format!("解析成功，找到 {count} 个媒体文件。");
-                            self.media_kind = MessageKind::Success;
+                            self.media.post = Some(post);
+                            self.media.queued.clear();
+                            self.media.message = format!("解析成功，找到 {count} 个媒体文件。");
+                            self.media.kind = MessageKind::Success;
                         }
                         Err(error) => {
-                            self.post = None;
-                            self.media_message = error;
-                            self.media_kind = MessageKind::Error;
+                            self.media.post = None;
+                            self.media.message = error;
+                            self.media.kind = MessageKind::Error;
                         }
                     }
                 }
@@ -1017,22 +1062,13 @@ impl RdmApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             if ctx.memory(|m| m.any_popup_open()) {
                 ctx.memory_mut(|m| m.close_popup());
-            } else if !self.delete_targets.is_empty() {
-                self.delete_targets.clear();
-            } else if self.detail_task_id.is_some() {
-                self.detail_task_id = None;
-            } else if self.add_dialog.is_some() {
-                self.close_add_dialog();
-            } else if self.sniffed.is_some() {
-                self.close_sniffed_modal();
+            } else if self.modal.is_some() {
+                self.close_modal();
             }
         }
         if !editing_text
             && self.page == Page::Downloads
-            && self.add_dialog.is_none()
-            && self.sniffed.is_none()
-            && self.detail_task_id.is_none()
-            && self.delete_targets.is_empty()
+            && self.modal.is_none()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete))
         {
             let visible_ids: HashSet<String> = self
@@ -1051,113 +1087,6 @@ impl RdmApp {
             if !targets.is_empty() {
                 self.request_delete(targets);
             }
-        }
-    }
-
-    fn render_toast_overlay(&mut self, ctx: &egui::Context, right_rect: Rect, p: ThemePalette) {
-        let Some((msg, ts)) = self.toast.clone() else {
-            return;
-        };
-        let elapsed_ms = ts.elapsed().as_secs_f32() * 1000.0;
-        const TOTAL_MS: f32 = 2700.0;
-        const IN_MS: f32 = 160.0;
-        const OUT_MS: f32 = 340.0;
-        if elapsed_ms >= TOTAL_MS {
-            self.toast = None;
-            return;
-        }
-
-        let (alpha, y_offset) = if elapsed_ms < IN_MS {
-            let t = (elapsed_ms / IN_MS).clamp(0.0, 1.0);
-            let ease = 1.0 - (1.0 - t) * (1.0 - t);
-            ctx.request_repaint();
-            (ease, (1.0 - ease) * 8.0)
-        } else if elapsed_ms > TOTAL_MS - OUT_MS {
-            let t = ((TOTAL_MS - elapsed_ms) / OUT_MS).clamp(0.0, 1.0);
-            ctx.request_repaint();
-            (t * t, (1.0 - t) * 4.0)
-        } else {
-            (1.0, 0.0)
-        };
-
-        let is_err = msg.contains("失败")
-            || msg.contains("错误")
-            || msg.contains("请先")
-            || msg.contains("有效");
-        let is_ok = msg.contains("成功")
-            || msg.contains("已保存")
-            || msg.contains("自动保存")
-            || msg.contains("已添加")
-            || msg.contains("已直接")
-            || msg.contains("已加入")
-            || msg.contains("已复制")
-            || msg.contains("已清理")
-            || msg.contains("已应用")
-            || msg.contains("已还原")
-            || msg.contains("已关闭")
-            || msg.contains("已删除");
-
-        let dot_col = if is_err {
-            p.danger_text
-        } else if is_ok {
-            p.success_text
-        } else {
-            p.accent
-        };
-        let border_col = if is_err {
-            p.danger_text
-        } else {
-            p.border_strong
-        };
-
-        let bg = p.bg_card.gamma_multiply(alpha);
-        let border = border_col.gamma_multiply(alpha);
-        let dot = dot_col.gamma_multiply(alpha);
-        let text_col = p.text_primary.gamma_multiply(alpha);
-        let shadow_alpha = ((if p.is_dark { 96.0 } else { 32.0 }) * alpha) as u8;
-
-        let anchor_pos = Pos2::new(right_rect.center().x, right_rect.max.y - 24.0 + y_offset);
-        let mut dismissed = false;
-        egui::Area::new(egui::Id::new("rdm_toast_overlay"))
-            .order(egui::Order::Foreground)
-            .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(anchor_pos)
-            .show(ctx, |ui| {
-                let max_txt_w = (right_rect.width() - 80.0).max(120.0);
-                let shown =
-                    widgets::elide_text(ui, &msg, FontId::proportional(theme::FONT_SM), max_txt_w);
-                let galley = ui.fonts(|f| {
-                    f.layout_no_wrap(shown, FontId::proportional(theme::FONT_SM), text_col)
-                });
-                let pill_w =
-                    (14.0 + 7.0 + 8.0 + galley.size().x + 16.0).min(right_rect.width() - 32.0);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(pill_w, 34.0), Sense::click());
-                let painter = ui.painter();
-                painter.add(
-                    egui::Shadow {
-                        offset: [0, 4],
-                        blur: 14,
-                        spread: 0,
-                        color: Color32::from_black_alpha(shadow_alpha),
-                    }
-                    .as_shape(rect, CornerRadius::same(17)),
-                );
-                painter.rect(
-                    rect,
-                    CornerRadius::same(17),
-                    bg,
-                    Stroke::new(1.0_f32, border),
-                    StrokeKind::Inside,
-                );
-                painter.circle_filled(Pos2::new(rect.left() + 17.5, rect.center().y), 3.5, dot);
-                let ty = widgets::galley_center_y(rect, &galley);
-                painter.galley(Pos2::new(rect.left() + 29.0, ty), galley, text_col);
-                if resp.clicked() {
-                    dismissed = true;
-                }
-            });
-        if dismissed {
-            self.toast = None;
         }
     }
 }
@@ -1179,7 +1108,7 @@ impl eframe::App for RdmApp {
         self.poll_clipboard();
         self.updater.tick_auto_check(
             self.settings.auto_check_update,
-            session::proxy_from(&self.settings),
+            self.settings.proxy_config(),
             ctx,
         );
 
@@ -1198,7 +1127,7 @@ impl eframe::App for RdmApp {
 
         // 有活跃下载、解析中、更新中、Toast 展示、工具探测中或开启剪贴板监控时保持适度低频唤醒。
         if active_count > 0
-            || self.media_loading
+            || self.media.loading
             || self.updater.status().is_busy()
             || self.toast.is_some()
             || self.quitting
@@ -1242,7 +1171,7 @@ impl eframe::App for RdmApp {
                 let paint_radius = if native_dwm_round { 0u8 } else { radius };
 
                 if !is_maximized {
-                    handle_frameless_resize(ctx, total_rect);
+                    window::handle_frameless_resize(ctx, total_rect);
                 }
 
                 let sidebar_w = 68.0;
@@ -1332,66 +1261,6 @@ impl eframe::App for RdmApp {
     }
 }
 
-/// 无边框窗口 8 方向边缘/四角缩放热区。
-fn handle_frameless_resize(ctx: &egui::Context, rect: Rect) {
-    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
-        return;
-    };
-    let edge = 6.0_f32;
-    let corner = 12.0_f32;
-
-    let near_left = pos.x <= rect.left() + edge;
-    let near_right = pos.x >= rect.right() - edge;
-    let near_top = pos.y <= rect.top() + edge;
-    let near_bottom = pos.y >= rect.bottom() - edge;
-
-    let in_left_c = pos.x <= rect.left() + corner;
-    let in_right_c = pos.x >= rect.right() - corner;
-    let in_top_c = pos.y <= rect.top() + corner;
-    let in_bottom_c = pos.y >= rect.bottom() - corner;
-
-    let dir = if (near_left && in_top_c) || (near_top && in_left_c) {
-        Some(egui::ResizeDirection::NorthWest)
-    } else if (near_right && in_top_c) || (near_top && in_right_c) {
-        Some(egui::ResizeDirection::NorthEast)
-    } else if (near_left && in_bottom_c) || (near_bottom && in_left_c) {
-        Some(egui::ResizeDirection::SouthWest)
-    } else if (near_right && in_bottom_c) || (near_bottom && in_right_c) {
-        Some(egui::ResizeDirection::SouthEast)
-    } else if near_left {
-        Some(egui::ResizeDirection::West)
-    } else if near_right {
-        Some(egui::ResizeDirection::East)
-    } else if near_top {
-        Some(egui::ResizeDirection::North)
-    } else if near_bottom {
-        Some(egui::ResizeDirection::South)
-    } else {
-        None
-    };
-
-    if let Some(d) = dir {
-        let icon = match d {
-            egui::ResizeDirection::NorthWest | egui::ResizeDirection::SouthEast => {
-                egui::CursorIcon::ResizeNwSe
-            }
-            egui::ResizeDirection::NorthEast | egui::ResizeDirection::SouthWest => {
-                egui::CursorIcon::ResizeNeSw
-            }
-            egui::ResizeDirection::West | egui::ResizeDirection::East => {
-                egui::CursorIcon::ResizeHorizontal
-            }
-            egui::ResizeDirection::North | egui::ResizeDirection::South => {
-                egui::CursorIcon::ResizeVertical
-            }
-        };
-        ctx.set_cursor_icon(icon);
-        if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
-        }
-    }
-}
-
 fn read_clipboard_text() -> Option<String> {
     let mut clipboard = arboard::Clipboard::new().ok()?;
     let text = clipboard.get_text().ok()?;
@@ -1449,5 +1318,44 @@ pub fn speed_label(kb: i64) -> String {
         format!("{} MB/s", kb / 1024)
     } else {
         format!("{kb} KB/s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_draft_splits_instant_and_proxy_forms() {
+        let saved = AppSettings {
+            download_dir: "D:/Saved".to_string(),
+            max_active_downloads: 3,
+            proxy_enabled: false,
+            proxy_url: "http://old:7890".to_string(),
+            ..AppSettings::default()
+        };
+        let mut draft = SettingsDraft::from_settings(&saved);
+        draft.download_dir = "D:/Draft".to_string();
+        draft.max_active = 6;
+        draft.proxy_enabled = true;
+        draft.proxy_url = "http://new:7890".to_string();
+
+        // 即改即存表单不携带未提交的代理草稿
+        let instant = draft.non_proxy_form(&saved);
+        assert_eq!(instant.download_dir, "D:/Draft");
+        assert_eq!(instant.max_active, 6);
+        assert!(!instant.proxy_enabled);
+        assert_eq!(instant.proxy_url, "http://old:7890");
+
+        // 代理表单不覆盖已保存的非代理设置
+        let proxy = draft.proxy_form(&saved);
+        assert_eq!(proxy.download_dir, "D:/Saved");
+        assert_eq!(proxy.max_active, 3);
+        assert!(proxy.proxy_enabled);
+        assert_eq!(proxy.proxy_url, "http://new:7890");
+
+        draft.sync_proxy_from(&saved);
+        assert!(!draft.proxy_enabled);
+        assert_eq!(draft.proxy_url, "http://old:7890");
     }
 }

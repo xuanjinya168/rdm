@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context as _, Result};
 use eframe::egui;
-use rdm_resolver::ProxyConfig;
+use rdm_domain::ProxyConfig;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 

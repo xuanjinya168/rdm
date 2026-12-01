@@ -4,29 +4,12 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT_ENCODING};
 
+pub use rdm_domain::ProxyConfig;
+
 use crate::error::HttpError;
 
 /// 每次请求发送的 `User-Agent`。
 pub const USER_AGENT: &str = concat!("RDM/", env!("CARGO_PKG_VERSION"));
-
-/// 构造客户端时应用的可选代理配置。
-///
-/// `url` 可使用 `http://`、`https://` 或 `socks5://` 协议。
-/// 当 `username` 非空时，会以 Basic 认证发送凭据。值在
-/// [`AppSettings::validated`] 中已预先去除首尾空白。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProxyConfig {
-    pub url: String,
-    pub username: String,
-    pub password: String,
-}
-
-impl ProxyConfig {
-    /// 该配置是否实际启用了代理。
-    pub fn is_active(&self) -> bool {
-        !self.url.trim().is_empty()
-    }
-}
 
 /// 使用 `proxy` 描述的代理（若存在）配置 `builder`。
 fn apply_proxy(

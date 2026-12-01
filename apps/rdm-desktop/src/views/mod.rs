@@ -6,15 +6,17 @@ mod media;
 mod settings;
 
 use eframe::egui::{
-    self, Align, CornerRadius, FontId, Layout, PointerButton, Pos2, Rect, RichText, Sense, Stroke,
-    StrokeKind, Vec2,
+    self, Align, Color32, CornerRadius, FontId, Layout, PointerButton, Pos2, Rect, RichText, Sense,
+    Stroke, StrokeKind, Vec2,
 };
 
-use crate::app::{Page, RdmApp, SettingsSection, APP_VERSION};
+use crate::app::{MessageKind, Page, RdmApp, SettingsSection, APP_VERSION};
 use crate::format::format_speed;
 use crate::icons;
-use crate::theme::{font_bold, font_mono, ThemePalette, FONT_XS};
-use crate::widgets::{aligned_row, clickable_status_pill, draw_status_pill, galley_center_y};
+use crate::theme::{font_bold, font_mono, ThemePalette, FONT_SM, FONT_XS};
+use crate::widgets::{
+    aligned_row, clickable_status_pill, draw_status_pill, elide_text, galley_center_y,
+};
 
 impl RdmApp {
     /// 68px 极简垂直图标导航栏（与 `game-accel-rs` 保持一致）。
@@ -255,7 +257,7 @@ impl RdmApp {
                 .clicked()
             {
                 ctx.copy_text(format!("http://{bridge_addr}"));
-                self.show_toast("已复制本地桥地址");
+                self.toast_success("已复制本地桥地址");
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -420,5 +422,88 @@ impl RdmApp {
                 },
             );
         });
+    }
+
+    /// 底部居中轻提示浮层（按 [`MessageKind`] 渲染语义点色与边框）。
+    pub fn render_toast_overlay(&mut self, ctx: &egui::Context, right_rect: Rect, p: ThemePalette) {
+        let Some(toast) = self.toast.clone() else {
+            return;
+        };
+        let elapsed_ms = toast.created_at.elapsed().as_secs_f32() * 1000.0;
+        const TOTAL_MS: f32 = 2700.0;
+        const IN_MS: f32 = 160.0;
+        const OUT_MS: f32 = 340.0;
+        if elapsed_ms >= TOTAL_MS {
+            self.toast = None;
+            return;
+        }
+
+        let (alpha, y_offset) = if elapsed_ms < IN_MS {
+            let t = (elapsed_ms / IN_MS).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - t) * (1.0 - t);
+            ctx.request_repaint();
+            (ease, (1.0 - ease) * 8.0)
+        } else if elapsed_ms > TOTAL_MS - OUT_MS {
+            let t = ((TOTAL_MS - elapsed_ms) / OUT_MS).clamp(0.0, 1.0);
+            ctx.request_repaint();
+            (t * t, (1.0 - t) * 4.0)
+        } else {
+            (1.0, 0.0)
+        };
+
+        let (dot_col, border_col) = match toast.kind {
+            MessageKind::Error => (p.danger_text, p.danger_text),
+            MessageKind::Success => (p.success_text, p.border_strong),
+            MessageKind::Info => (p.accent, p.border_strong),
+        };
+
+        let bg = p.bg_card.gamma_multiply(alpha);
+        let border = border_col.gamma_multiply(alpha);
+        let dot = dot_col.gamma_multiply(alpha);
+        let text_col = p.text_primary.gamma_multiply(alpha);
+        let shadow_alpha = ((if p.is_dark { 96.0 } else { 32.0 }) * alpha) as u8;
+
+        let anchor_pos = Pos2::new(right_rect.center().x, right_rect.max.y - 24.0 + y_offset);
+        let mut dismissed = false;
+        egui::Area::new(egui::Id::new("rdm_toast_overlay"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(anchor_pos)
+            .show(ctx, |ui| {
+                let max_txt_w = (right_rect.width() - 80.0).max(120.0);
+                let shown =
+                    elide_text(ui, &toast.message, FontId::proportional(FONT_SM), max_txt_w);
+                let galley =
+                    ui.fonts(|f| f.layout_no_wrap(shown, FontId::proportional(FONT_SM), text_col));
+                let pill_w =
+                    (14.0 + 7.0 + 8.0 + galley.size().x + 16.0).min(right_rect.width() - 32.0);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(pill_w, 34.0), Sense::click());
+                let painter = ui.painter();
+                painter.add(
+                    egui::Shadow {
+                        offset: [0, 4],
+                        blur: 14,
+                        spread: 0,
+                        color: Color32::from_black_alpha(shadow_alpha),
+                    }
+                    .as_shape(rect, CornerRadius::same(17)),
+                );
+                painter.rect(
+                    rect,
+                    CornerRadius::same(17),
+                    bg,
+                    Stroke::new(1.0_f32, border),
+                    StrokeKind::Inside,
+                );
+                painter.circle_filled(Pos2::new(rect.left() + 17.5, rect.center().y), 3.5, dot);
+                let ty = galley_center_y(rect, &galley);
+                painter.galley(Pos2::new(rect.left() + 29.0, ty), galley, text_col);
+                if resp.clicked() {
+                    dismissed = true;
+                }
+            });
+        if dismissed {
+            self.toast = None;
+        }
     }
 }

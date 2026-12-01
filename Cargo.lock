@@ -1148,6 +1148,7 @@ version = "0.3.4"
 dependencies = [
  "async-trait",
  "log",
+ "rdm-domain",
  "reqwest",
  "serde",
  "serde_json",

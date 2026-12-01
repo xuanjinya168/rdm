@@ -6,6 +6,7 @@ license.workspace = true
 description = "RDM 的媒体解析器:将社交媒体 / 帖子 URL 转换为可下载的媒体项。"
 
 [dependencies]
+rdm-domain.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

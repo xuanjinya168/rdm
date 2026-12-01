@@ -29,6 +29,24 @@ pub fn app_data_dir() -> PathBuf {
     home_dir().join(".rdm")
 }
 
+/// 应用于出站 HTTP 请求（下载、媒体解析、检查更新）的可选代理配置。
+///
+/// `url` 可使用 `http://`、`https://` 或 `socks5://` 协议；当 `username` 非空时，
+/// 以 Basic 认证发送凭据。值在 [`AppSettings::validated`] 中已预先去除首尾空白。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProxyConfig {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl ProxyConfig {
+    /// 该配置是否实际启用了代理。
+    pub fn is_active(&self) -> bool {
+        !self.url.trim().is_empty()
+    }
+}
+
 /// 用户可配置的应用程序设置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -82,6 +100,19 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// 提取当前生效的代理配置；代理未开启时返回未激活的默认配置。
+    pub fn proxy_config(&self) -> ProxyConfig {
+        if self.proxy_enabled {
+            ProxyConfig {
+                url: self.proxy_url.clone(),
+                username: self.proxy_username.clone(),
+                password: self.proxy_password.clone(),
+            }
+        } else {
+            ProxyConfig::default()
+        }
+    }
+
     /// 返回应用可接受的规范化设置（非法值会被替换为默认值）。
     pub fn validated(&self) -> Self {
         let defaults = Self::default();
@@ -427,5 +458,21 @@ mod tests {
         assert_eq!(v.proxy_url, "http://127.0.0.1:7890");
         assert_eq!(v.proxy_username, "user");
         assert_eq!(v.proxy_password, "  secret  ");
+        assert_eq!(
+            v.proxy_config(),
+            ProxyConfig {
+                url: "http://127.0.0.1:7890".to_string(),
+                username: "user".to_string(),
+                password: "  secret  ".to_string(),
+            }
+        );
+        assert!(v.proxy_config().is_active());
+
+        let disabled = AppSettings {
+            proxy_enabled: false,
+            ..v
+        };
+        assert_eq!(disabled.proxy_config(), ProxyConfig::default());
+        assert!(!disabled.proxy_config().is_active());
     }
 }

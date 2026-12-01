@@ -11,7 +11,7 @@ use eframe::egui;
 use rdm_bridge::BridgeCommand;
 use rdm_domain::config::{AppSettings, SettingsStore};
 use rdm_http::ProviderRegistry;
-use rdm_resolver::{ProxyConfig, ResolverRegistry};
+use rdm_resolver::ResolverRegistry;
 use rdm_service::DownloadManager;
 use rdm_storage::DownloadDatabase;
 
@@ -46,18 +46,6 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
             .build()
             .expect("tokio runtime")
     })
-}
-
-pub fn proxy_from(settings: &AppSettings) -> ProxyConfig {
-    if settings.proxy_enabled {
-        ProxyConfig {
-            url: settings.proxy_url.clone(),
-            username: settings.proxy_username.clone(),
-            password: settings.proxy_password.clone(),
-        }
-    } else {
-        ProxyConfig::default()
-    }
 }
 
 pub fn bootstrap(launch_url: Option<String>) -> anyhow::Result<Session> {
@@ -97,7 +85,7 @@ pub fn bootstrap(launch_url: Option<String>) -> anyhow::Result<Session> {
     });
     runtime().spawn(rdm_bridge::serve(bridge_tx));
 
-    let resolvers = Arc::new(ResolverRegistry::new(proxy_from(&settings))?);
+    let resolvers = Arc::new(ResolverRegistry::new(settings.proxy_config())?);
     log::info!(
         "RDM started; {} task(s) restored from database",
         manager.all_tasks().len()

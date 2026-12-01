@@ -1,30 +1,13 @@
 //! 解析器 trait 与将 URL 分发给它的注册表。
 
 use async_trait::async_trait;
+pub use rdm_domain::ProxyConfig;
 
 use crate::error::ResolveError;
 use crate::instagram::InstagramResolver;
 use crate::model::ResolvedPost;
 use crate::threads::ThreadsResolver;
 use crate::twitter::TwitterResolver;
-
-/// 应用于媒体解析客户端的可选代理配置。
-///
-/// 与 `rdm_http::ProxyConfig` 镜像；在此重复以保持 `rdm-resolver` 独立于
-/// 下载 HTTP 层。`url` 可以是 `http://`、`https://` 或 `socks5://`。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProxyConfig {
-    pub url: String,
-    pub username: String,
-    pub password: String,
-}
-
-impl ProxyConfig {
-    /// 此配置是否实际请求代理。
-    pub fn is_active(&self) -> bool {
-        !self.url.trim().is_empty()
-    }
-}
 
 /// 每平台解析器。实现将帖子 URL 转换为其包含的媒体文件集合。
 /// 它们必须可跨工作线程共享。

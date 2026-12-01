@@ -1,6 +1,6 @@
 //! 无边框窗口的 Windows 原生集成：Win11 DWM 圆角/边框、托盘隐藏恢复与干净退出。
 
-use eframe::egui::Color32;
+use eframe::egui::{self, Color32, Rect};
 
 pub const MAIN_WINDOW_TITLE: &str = "RDM";
 
@@ -376,6 +376,66 @@ pub fn restore_main_window() {
                 BringWindowToTop(hwnd);
                 SetForegroundWindow(hwnd);
             }
+        }
+    }
+}
+
+/// 无边框窗口 8 方向边缘/四角缩放热区。
+pub fn handle_frameless_resize(ctx: &egui::Context, rect: Rect) {
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let edge = 6.0_f32;
+    let corner = 12.0_f32;
+
+    let near_left = pos.x <= rect.left() + edge;
+    let near_right = pos.x >= rect.right() - edge;
+    let near_top = pos.y <= rect.top() + edge;
+    let near_bottom = pos.y >= rect.bottom() - edge;
+
+    let in_left_c = pos.x <= rect.left() + corner;
+    let in_right_c = pos.x >= rect.right() - corner;
+    let in_top_c = pos.y <= rect.top() + corner;
+    let in_bottom_c = pos.y >= rect.bottom() - corner;
+
+    let dir = if (near_left && in_top_c) || (near_top && in_left_c) {
+        Some(egui::ResizeDirection::NorthWest)
+    } else if (near_right && in_top_c) || (near_top && in_right_c) {
+        Some(egui::ResizeDirection::NorthEast)
+    } else if (near_left && in_bottom_c) || (near_bottom && in_left_c) {
+        Some(egui::ResizeDirection::SouthWest)
+    } else if (near_right && in_bottom_c) || (near_bottom && in_right_c) {
+        Some(egui::ResizeDirection::SouthEast)
+    } else if near_left {
+        Some(egui::ResizeDirection::West)
+    } else if near_right {
+        Some(egui::ResizeDirection::East)
+    } else if near_top {
+        Some(egui::ResizeDirection::North)
+    } else if near_bottom {
+        Some(egui::ResizeDirection::South)
+    } else {
+        None
+    };
+
+    if let Some(d) = dir {
+        let icon = match d {
+            egui::ResizeDirection::NorthWest | egui::ResizeDirection::SouthEast => {
+                egui::CursorIcon::ResizeNwSe
+            }
+            egui::ResizeDirection::NorthEast | egui::ResizeDirection::SouthWest => {
+                egui::CursorIcon::ResizeNeSw
+            }
+            egui::ResizeDirection::West | egui::ResizeDirection::East => {
+                egui::CursorIcon::ResizeHorizontal
+            }
+            egui::ResizeDirection::North | egui::ResizeDirection::South => {
+                egui::CursorIcon::ResizeVertical
+            }
+        };
+        ctx.set_cursor_icon(icon);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
         }
     }
 }

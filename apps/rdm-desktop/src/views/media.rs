@@ -18,7 +18,7 @@ impl RdmApp {
                 let input_w = (ui.available_width() - 96.0).max(200.0);
                 let resp = text_input(
                     ui,
-                    &mut self.media_url,
+                    &mut self.media.url,
                     "粘贴 X / Twitter、Instagram 或 Threads 帖子地址…",
                     input_w,
                     false,
@@ -26,19 +26,19 @@ impl RdmApp {
                 );
                 if resp.lost_focus()
                     && ui.input(|i| i.key_pressed(Key::Enter))
-                    && !self.media_loading
+                    && !self.media.loading
                 {
                     self.resolve_media();
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let label = if self.media_loading {
+                    let label = if self.media.loading {
                         "解析中…"
                     } else {
                         "解析"
                     };
                     if ui
-                        .add_enabled_ui(!self.media_loading, |ui| primary_btn(ui, label, p))
+                        .add_enabled_ui(!self.media.loading, |ui| primary_btn(ui, label, p))
                         .inner
                         .clicked()
                     {
@@ -47,19 +47,19 @@ impl RdmApp {
                 });
             });
 
-            if !self.media_message.is_empty() {
+            if !self.media.message.is_empty() {
                 ui.add_space(6.0);
-                let color = match self.media_kind {
+                let color = match self.media.kind {
                     MessageKind::Error => p.danger_text,
                     MessageKind::Success => p.success_text,
                     MessageKind::Info => p.info_ink,
                 };
-                if self.media_kind == MessageKind::Error {
+                if self.media.kind == MessageKind::Error {
                     aligned_row(ui, 26.0, |ui| {
                         let msg_w = (ui.available_width() - 140.0).max(160.0);
                         let shown = elide_text(
                             ui,
-                            &self.media_message,
+                            &self.media.message,
                             FontId::proportional(FONT_SM),
                             msg_w,
                         );
@@ -68,7 +68,7 @@ impl RdmApp {
                                 .font(FontId::proportional(FONT_SM))
                                 .color(color),
                         )
-                        .on_hover_text(&self.media_message);
+                        .on_hover_text(&self.media.message);
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if chip_btn(ui, "前往网络代理设置 →", p, false).clicked() {
@@ -79,7 +79,7 @@ impl RdmApp {
                     });
                 } else {
                     ui.label(
-                        RichText::new(&self.media_message)
+                        RichText::new(&self.media.message)
                             .font(FontId::proportional(FONT_SM))
                             .color(color),
                     );
@@ -88,7 +88,7 @@ impl RdmApp {
         });
 
         let card_height = ui.available_height().max(260.0);
-        let post = self.post.clone();
+        let post = self.media.post.clone();
 
         card_frame(p).show(ui, |ui| {
             ui.set_min_height((card_height - 28.0).max(220.0));
@@ -116,23 +116,23 @@ impl RdmApp {
                             .clicked()
                         {
                             let referrer = post.source_url.clone();
-                            let save_dir = self.media_save_dir.clone();
+                            let save_dir = self.media.save_dir.clone();
                             let mut ok = 0usize;
                             for (index, item) in post.media.iter().enumerate() {
-                                if self.queued_media.contains(&index) {
+                                if self.media.queued.contains(&index) {
                                     continue;
                                 }
                                 if self
                                     .enqueue_to(&item.url, &item.filename, &referrer, &save_dir)
                                     .is_ok()
                                 {
-                                    self.queued_media.insert(index);
+                                    self.media.queued.insert(index);
                                     ok += 1;
                                 }
                             }
-                            self.media_message = format!("已将 {ok} 个媒体加入下载中心。");
-                            self.media_kind = MessageKind::Success;
-                            self.show_toast("已加入下载中心");
+                            self.media.message = format!("已将 {ok} 个媒体加入下载中心。");
+                            self.media.kind = MessageKind::Success;
+                            self.toast_success("已加入下载中心");
                         }
                     });
                 });
@@ -161,11 +161,11 @@ impl RdmApp {
                             .color(p.text_secondary),
                     );
                     let dir_w = (ui.available_width() - 90.0).max(160.0);
-                    text_input(ui, &mut self.media_save_dir, "保存目录", dir_w, false, p);
+                    text_input(ui, &mut self.media.save_dir, "保存目录", dir_w, false, p);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if soft_btn(ui, "浏览…", p).clicked() {
-                            if let Some(path) = shell::pick_folder(&self.media_save_dir) {
-                                self.media_save_dir = path;
+                            if let Some(path) = shell::pick_folder(&self.media.save_dir) {
+                                self.media.save_dir = path;
                             }
                         }
                     });
@@ -185,7 +185,7 @@ impl RdmApp {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
                         for (index, item) in post.media.iter().enumerate() {
-                            let done = self.queued_media.contains(&index);
+                            let done = self.media.queued.contains(&index);
                             let meta = format!(
                                 "{}{}",
                                 item.ext.to_uppercase(),
@@ -244,7 +244,7 @@ impl RdmApp {
 
                 if let Some(index) = single_queue {
                     if let Some(item) = post.media.get(index) {
-                        let save_dir = self.media_save_dir.clone();
+                        let save_dir = self.media.save_dir.clone();
                         match self.enqueue_to(
                             &item.url,
                             &item.filename,
@@ -252,18 +252,18 @@ impl RdmApp {
                             &save_dir,
                         ) {
                             Ok(()) => {
-                                self.queued_media.insert(index);
-                                self.show_toast("已加入下载中心");
+                                self.media.queued.insert(index);
+                                self.toast_success("已加入下载中心");
                             }
                             Err(error) => {
-                                self.media_message =
+                                self.media.message =
                                     format!("「{}」加入下载失败：{error}", item.filename);
-                                self.media_kind = MessageKind::Error;
+                                self.media.kind = MessageKind::Error;
                             }
                         }
                     }
                 }
-            } else if !self.media_loading {
+            } else if !self.media.loading {
                 ui.add_space(64.0);
                 ui.vertical_centered(|ui| {
                     ui.label(

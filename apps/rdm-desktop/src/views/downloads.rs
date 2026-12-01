@@ -130,9 +130,9 @@ impl RdmApp {
                             if matches!(self.filter, TaskFilter::Completed | TaskFilter::Other) {
                                 self.filter = TaskFilter::All;
                             }
-                            self.show_toast("已直接开始下载剪贴板链接");
+                            self.toast_success("已直接开始下载剪贴板链接");
                         }
-                        Err(error) => self.show_toast(format!("添加失败：{error}")),
+                        Err(error) => self.toast_error(format!("添加失败：{error}")),
                     }
                 } else if fill_clip {
                     self.quick_url = clip_url;
@@ -429,28 +429,28 @@ impl RdmApp {
             match action {
                 RowAction::Start(id) => {
                     if let Err(error) = self.manager.start(&id) {
-                        self.show_toast(format!("启动失败：{error}"));
+                        self.toast_error(format!("启动失败：{error}"));
                     }
                 }
                 RowAction::Pause(id) => {
                     if let Err(error) = self.manager.pause(&id) {
-                        self.show_toast(format!("暂停失败：{error}"));
+                        self.toast_error(format!("暂停失败：{error}"));
                     }
                 }
                 RowAction::Cancel(id) => {
                     if let Err(error) = self.manager.cancel(&id) {
-                        self.show_toast(format!("取消失败：{error}"));
+                        self.toast_error(format!("取消失败：{error}"));
                     }
                 }
                 RowAction::Reveal(task) => shell::reveal_task(&task),
-                RowAction::Inspect(id) => self.detail_task_id = Some(id),
+                RowAction::Inspect(id) => self.open_detail(id),
                 RowAction::CopyUrl(url) => {
                     ctx.copy_text(url);
-                    self.show_toast("已复制下载链接");
+                    self.toast_success("已复制下载链接");
                 }
                 RowAction::CopyError(err) => {
                     ctx.copy_text(err);
-                    self.show_toast("已复制错误信息");
+                    self.toast_success("已复制错误信息");
                 }
                 RowAction::Delete(task) => self.request_delete(vec![task]),
             }

@@ -9,7 +9,6 @@ use crate::app::{
     active_label, connection_label, retry_label, speed_label, RdmApp, SettingsSection,
     ACTIVE_LIMITS, CONNECTIONS, RETRIES, SPEEDS_KB,
 };
-use crate::session;
 use crate::shell;
 use crate::theme::{font_bold, font_mono, ThemeMode, ThemePalette, FONT_BODY, FONT_SM, FONT_XS};
 use crate::updater::{self, UpdateStatus, CURRENT_VERSION};
@@ -592,11 +591,10 @@ impl RdmApp {
             self.save_instant_settings(ctx);
         }
         if check_now {
-            self.updater
-                .check(session::proxy_from(&self.settings), ctx, false);
+            self.updater.check(self.settings.proxy_config(), ctx, false);
         } else if let Some(info) = download_info {
             self.updater
-                .download(session::proxy_from(&self.settings), ctx, info);
+                .download(self.settings.proxy_config(), ctx, info);
         } else if let Some(installer) = install_path {
             self.install_update(&installer);
         }
@@ -620,7 +618,7 @@ impl RdmApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if soft_btn(ui, "复制桥地址", p).clicked() {
                             ctx.copy_text(bridge_url.clone());
-                            self.show_toast("已复制本地桥地址");
+                            self.toast_success("已复制本地桥地址");
                         }
                     });
                 });

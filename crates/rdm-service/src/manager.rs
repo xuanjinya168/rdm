@@ -13,7 +13,7 @@ use rdm_engine::{
     postprocess, DownloadEngine, EngineHandle, FinalizeMode, PostProcess, RateLimiter,
     UpdateCallback,
 };
-use rdm_http::{build_client, ProviderRegistry, ProxyConfig};
+use rdm_http::{build_client, ProviderRegistry};
 use rdm_storage::DownloadDatabase;
 
 use crate::error::ServiceError;
@@ -434,7 +434,7 @@ impl ManagerInner {
         let task = state.tasks[task_id].clone();
         let retry_count = state.settings.retry_count.max(0) as u32;
         let transcode = state.settings.hls_transcode;
-        let proxy = proxy_from_settings(&state.settings);
+        let proxy = state.settings.proxy_config();
         let configured = if state.settings.proxy_enabled && !proxy.is_active() {
             Err(rdm_http::HttpError::InvalidProxy)
         } else {
@@ -516,21 +516,6 @@ async fn resolve_media_tools(candidate: Option<PathBuf>) -> MediaTools {
         (Some(_), None) => log::info!("HLS 后处理就绪（仅封装，未检测到可用 GPU 编码器）"),
     }
     MediaTools { ffmpeg, hw_encoder }
-}
-
-/// 将 [`AppSettings`] 的代理部分转换为 [`ProxyConfig`]。
-///
-/// 代理未启用时返回未激活的配置，使客户端回退到 reqwest 的默认值。
-fn proxy_from_settings(settings: &AppSettings) -> ProxyConfig {
-    if settings.proxy_enabled {
-        ProxyConfig {
-            url: settings.proxy_url.clone(),
-            username: settings.proxy_username.clone(),
-            password: settings.proxy_password.clone(),
-        }
-    } else {
-        ProxyConfig::default()
-    }
 }
 
 async fn scheduler(inner: Arc<ManagerInner>) {
