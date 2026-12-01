@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { extractSection } from "./release-notes.mjs";
+
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 function tomlVersion(path, section) {
@@ -28,6 +30,15 @@ if (unique.size !== 1) {
 }
 
 const version = unique.values().next().value;
+
+// CHANGELOG 是 Release 说明的唯一来源（见 tools/release-notes.mjs），
+// 因此版本号提升时必须同步写入该版本小节，否则发布出的说明会是空的。
+const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+assert.doesNotThrow(
+  () => extractSection(changelog, version),
+  `CHANGELOG.md is missing a non-empty section for ${version}`,
+);
+
 if (process.env.GITHUB_REF_TYPE === "tag") {
   assert.equal(
     process.env.GITHUB_REF_NAME,
@@ -36,4 +47,4 @@ if (process.env.GITHUB_REF_TYPE === "tag") {
   );
 }
 
-console.log(`RDM version ${version} is consistent across manifests.`);
+console.log(`RDM version ${version} is consistent across manifests and CHANGELOG.md.`);

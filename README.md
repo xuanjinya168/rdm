@@ -3,6 +3,23 @@
 RDM（Rust Download Manager）是一个 Windows HTTP/HTTPS 多连接分段下载管理器，使用 **Rust** 编写。
 桌面界面是原生无边框窗口，基于 **eframe 0.31（egui）**。
 
+## 下载与安装
+
+前往 [Releases](https://github.com/xuanjinya168/rdm/releases/latest) 下载对应产物：
+
+| 产物 | 适用场景 |
+|---|---|
+| `rdm-vX.Y.Z-windows-x64-setup.exe` | **推荐**。用户级安装到 `%LOCALAPPDATA%\Programs\RDM`，无需管理员权限，自动创建桌面 / 开始菜单快捷方式与卸载项，支持软件内一键静默升级 |
+| `rdm-vX.Y.Z-windows-x64-portable.zip` | 解压即用的便携版，直接运行 `rdm-desktop.exe`。便携版也可以检查更新，但升级会安装到本机程序目录 |
+| `SHA256SUMS.txt` | 两个产物的 SHA-256，可用 `Get-FileHash .\<文件> -Algorithm SHA256` 核对 |
+
+需要 Windows 10 及以上（x64）。Windows 11 自动启用原生 DWM 圆角，Windows 10 回退到区域圆角。
+配置与任务数据库存放在 `%LOCALAPPDATA%\RDM`，
+安装版与便携版共用同一份数据，可以在两者之间直接切换。
+
+HLS 自动封装为 MP4 需要 `ffmpeg`：放在 `rdm-desktop.exe` 同目录，或加入系统 `PATH`。
+设置页会实时显示本机 `ffmpeg` 与 GPU 编码器是否就绪。
+
 ## 功能
 
 - HTTP/HTTPS 多连接分段下载,动态分段窃取
@@ -85,3 +102,7 @@ npm run icons       # 重新生成占位图标（可选）
 
 当前版本不含 BT、FTP 或 DRM 下载。浏览器扩展通过仅监听 127.0.0.1 的
 本地 HTTP 桥与桌面端协作。
+
+## 许可证
+
+[MIT](LICENSE)

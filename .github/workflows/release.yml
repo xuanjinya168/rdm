@@ -27,7 +27,9 @@ jobs:
           node-version: "20"
 
       - name: Verify version declarations
-        run: node tools/check-version.mjs
+        run: |
+          node tools/check-version.mjs
+          node --test tools/release-notes.test.mjs
 
       - name: Verify desktop application
         working-directory: apps/rdm-desktop
@@ -55,6 +57,14 @@ jobs:
           $ver = "${{ github.ref_name }}".TrimStart("v")
           pwsh -File scripts/package-windows.ps1 -SkipBuild -Version $ver -RequireInstaller
 
+      - name: Generate release notes from CHANGELOG
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          # 说明正文由 Node 写入文件，避免 PowerShell 双引号把 `r 解析成回车符；
+          # 资产列表直接取 dist/ 的真实产物，避免说明中出现不存在的下载链接。
+          node tools/release-notes.mjs --version $ver --assets-dir dist --out dist/RELEASE_NOTES.md
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,5 +76,5 @@ jobs:
           $sums = "dist/SHA256SUMS.txt"
           gh release create "${{ github.ref_name }}" `
             --title "RDM ${{ github.ref_name }}" `
-            --generate-notes `
+            --notes-file dist/RELEASE_NOTES.md `
             "$setup" "$portable" "$sums"

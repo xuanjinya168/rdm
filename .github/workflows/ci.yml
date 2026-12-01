@@ -35,6 +35,8 @@ jobs:
         with:
           node-version: "20"
       - run: node tools/check-version.mjs
+      - name: Test repository tooling
+        run: node --test tools/release-notes.test.mjs
       - name: Check desktop crate
         working-directory: apps/rdm-desktop
         run: |
