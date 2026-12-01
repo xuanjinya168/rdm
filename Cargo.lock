@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-bridge"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "axum",
  "log",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-domain"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "directories",
  "serde",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-engine"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "aes",
  "bytes",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-http"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "log",
  "percent-encoding",
@@ -1144,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-resolver"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "log",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-service"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "log",
  "rdm-domain",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "rdm-storage"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rdm-domain",
  "rusqlite",

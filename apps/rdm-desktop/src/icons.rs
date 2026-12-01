@@ -1,6 +1,6 @@
 //! 矢量图标绘制（不依赖系统符号字体，高 DPI 下保持锐利）。
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use eframe::egui::{Color32, CornerRadius, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
 
@@ -230,6 +230,41 @@ pub fn draw_win_close_icon(painter: &Painter, c: Pos2, color: Color32) {
     );
 }
 
+/// 生成闭合弯月轮廓点（开口朝右上方，两端做微倒角避免闭合描边产生尖刺）。
+fn moon_outline(c: Pos2, radius: f32) -> Vec<Pos2> {
+    const OUTER_SEG: usize = 20;
+    const INNER_SEG: usize = 14;
+    // 端点向内微退一小段，使原本 135° 的尖角拆分为两次约 67° 的平滑转折，
+    // 规避 epaint::add_line_loop 未截断锐角 miter 导致的尖刺。
+    const OUTER_TRIM: f32 = 0.06;
+    const INNER_TRIM: f32 = 0.085;
+
+    let mut pts = Vec::with_capacity(OUTER_SEG + INNER_SEG + 2);
+
+    // 外弧：从 3 点钟方向顺时针经底部、左侧到 12 点钟方向（270°）
+    let outer_start = OUTER_TRIM;
+    let outer_end = 1.5 * PI - OUTER_TRIM;
+    for i in 0..=OUTER_SEG {
+        let a = outer_start + (outer_end - outer_start) * (i as f32 / OUTER_SEG as f32);
+        pts.push(Pos2::new(c.x + a.cos() * radius, c.y + a.sin() * radius));
+    }
+
+    // 内凹弧：圆心位于右上方 (+0.5R, -0.5R)，半径 R / sqrt(2)，从 12 点钟方向逆时针回 3 点钟方向
+    let inner_c = Pos2::new(c.x + radius * 0.5, c.y - radius * 0.5);
+    let inner_r = radius * FRAC_1_SQRT_2;
+    let inner_start = 1.25 * PI - INNER_TRIM;
+    let inner_end = 0.25 * PI + INNER_TRIM;
+    for i in 0..=INNER_SEG {
+        let a = inner_start + (inner_end - inner_start) * (i as f32 / INNER_SEG as f32);
+        pts.push(Pos2::new(
+            inner_c.x + a.cos() * inner_r,
+            inner_c.y + a.sin() * inner_r,
+        ));
+    }
+
+    pts
+}
+
 pub fn draw_theme_icon(painter: &Painter, c: Pos2, is_dark: bool, color: Color32) {
     let stroke = Stroke::new(1.3_f32, color);
     if is_dark {
@@ -242,13 +277,8 @@ pub fn draw_theme_icon(painter: &Painter, c: Pos2, is_dark: bool, color: Color32
             painter.line_segment([p0, p1], stroke);
         }
     } else {
-        // 新月图标：切换为暗色
-        let mut pts = Vec::with_capacity(18);
-        for i in 0..=12 {
-            let a = -0.35 + (i as f32 / 12.0) * 4.2;
-            pts.push(Pos2::new(c.x + a.cos() * 5.0, c.y + a.sin() * 5.0));
-        }
-        painter.add(Shape::line(pts, stroke));
+        // 闭合弯月图标：切换为暗色
+        painter.add(Shape::closed_line(moon_outline(c, 5.4), stroke));
     }
 }
 
@@ -285,4 +315,41 @@ pub fn draw_search_icon(painter: &Painter, c: Pos2, color: Color32) {
         ],
         stroke,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moon_outline_forms_closed_crescent_within_bounds() {
+        let center = Pos2::new(20.0, 20.0);
+        let radius = 5.4_f32;
+        let pts = moon_outline(center, radius);
+
+        assert!(pts.len() >= 30);
+        // 所有顶点都在外圆范围内，且相邻点无重复
+        for pair in pts.windows(2) {
+            assert!(pair[0].distance(pair[1]) > 0.1);
+        }
+        assert!(pts.first().unwrap().distance(*pts.last().unwrap()) > 0.1);
+        for &pt in &pts {
+            assert!(pt.distance(center) <= radius + 1e-4);
+        }
+
+        // 外弧贴近半径，内凹弧穿过中心附近，形成真正的弯月而不是整圆
+        let min_dist = pts
+            .iter()
+            .map(|pt| pt.distance(center))
+            .fold(f32::INFINITY, f32::min);
+        let max_dist = pts
+            .iter()
+            .map(|pt| pt.distance(center))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            min_dist < 0.5,
+            "内弧应凹入圆心附近，实际最小距离 {min_dist}"
+        );
+        assert!((max_dist - radius).abs() < 1e-3);
+    }
 }
