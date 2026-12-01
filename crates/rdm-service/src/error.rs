@@ -9,6 +9,12 @@ pub enum ServiceError {
     #[error("任务不存在: {0}")]
     NotFound(String),
 
+    #[error("无法删除 {path}：{reason}")]
+    FileRemoval {
+        path: std::path::PathBuf,
+        reason: String,
+    },
+
     #[error(transparent)]
     Domain(#[from] rdm_domain::CoreError),
 

@@ -6,7 +6,7 @@ use rusqlite::Connection;
 
 use crate::error::StoreError;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 3;
+pub const LATEST_SCHEMA_VERSION: i64 = 4;
 
 fn create_initial_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -85,6 +85,9 @@ const MIGRATIONS: &[fn(&Connection) -> rusqlite::Result<()>] = &[
     create_initial_schema,
     add_checksum_columns,
     add_referrer_column,
+    |conn| {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS task_files (task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, path TEXT NOT NULL, identity TEXT NOT NULL)")
+    },
 ];
 
 /// 将 `conn` 升级至 [`LATEST_SCHEMA_VERSION`]，仅应用比其当前

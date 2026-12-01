@@ -29,25 +29,22 @@ impl ProxyConfig {
 }
 
 /// 使用 `proxy` 描述的代理（若存在）配置 `builder`。
-/// 对于 reqwest 无法解析的代理 URL 仅记录日志并静默跳过，
-/// 以避免一个笔误就破坏所有下载。
-fn apply_proxy(mut builder: reqwest::ClientBuilder, proxy: &ProxyConfig) -> reqwest::ClientBuilder {
+fn apply_proxy(
+    builder: reqwest::ClientBuilder,
+    proxy: &ProxyConfig,
+) -> Result<reqwest::ClientBuilder, HttpError> {
     if !proxy.is_active() {
-        return builder;
+        return Ok(builder);
     }
-    match reqwest::Proxy::all(&proxy.url) {
-        Ok(mut p) => {
-            if !proxy.username.is_empty() {
-                p = p.basic_auth(&proxy.username, &proxy.password);
-            }
-            builder = builder.proxy(p);
-        }
-        Err(error) => log::warn!(
-            "Ignoring invalid proxy {:?}: {error}; falling back to direct connection",
-            proxy.url
-        ),
+    let url = url::Url::parse(&proxy.url).map_err(|_| HttpError::InvalidProxy)?;
+    if url.host().is_none() || !matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h") {
+        return Err(HttpError::InvalidProxy);
     }
-    builder
+    let mut configured = reqwest::Proxy::all(url).map_err(|_| HttpError::InvalidProxy)?;
+    if !proxy.username.is_empty() {
+        configured = configured.basic_auth(&proxy.username, &proxy.password);
+    }
+    Ok(builder.proxy(configured))
 }
 
 /// 为 `connections` 个并发的分段请求构建客户端。
@@ -71,7 +68,9 @@ pub fn build_client(connections: u32, proxy: &ProxyConfig) -> Result<reqwest::Cl
         .pool_idle_timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(30));
-    apply_proxy(builder, proxy).build().map_err(HttpError::from)
+    apply_proxy(builder, proxy)?
+        .build()
+        .map_err(HttpError::from)
 }
 
 #[cfg(test)]
@@ -105,13 +104,12 @@ mod tests {
     }
 
     #[test]
-    fn invalid_proxy_url_falls_back_to_a_buildable_client() {
-        // reqwest 拒绝无协议的 URL；我们跳过代理，而非使整个客户端构建失败。
+    fn invalid_proxy_url_fails_client_creation() {
         let proxy = ProxyConfig {
             url: "not-a-valid-url".to_string(),
             ..ProxyConfig::default()
         };
-        assert!(build_client(8, &proxy).is_ok());
+        assert!(build_client(8, &proxy).is_err());
     }
 
     #[test]

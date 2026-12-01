@@ -11,6 +11,83 @@ use std::sync::Mutex;
 
 use rdm_domain::DownloadTask;
 
+/// Stable across writes and renames of the same file.
+pub fn file_identity(file: &fs::File) -> io::Result<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        // The handle belongs to a live File. Success initializes the entire structure.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let info = unsafe { info.assume_init() };
+        Ok(format!(
+            "{}:{}:{}:{}:{}",
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+            info.ftCreationTime.dwHighDateTime,
+            info.ftCreationTime.dwLowDateTime
+        ))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
+    }
+}
+
+/// Remove only the recorded file. On Windows, mark the verified handle for deletion.
+pub fn remove_owned_file(path: &Path, identity: &str) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
+        options
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    if file_identity(&file)? != identity {
+        return Err(io::Error::other("该路径已被其他文件占用，可选择仅删记录"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+        };
+        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+        // The handle has DELETE access and info remains live for the call.
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(unix)]
+    fs::remove_file(path)
+}
+
 /// 在所有下载工作线程之间串行化文件名选择。
 static PATH_LOCK: Mutex<()> = Mutex::new(());
 
@@ -57,6 +134,13 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 /// 通过 `.part` 文件在进程内原子地预留一个输出文件名，
 /// 返回最终选定的文件名以及预留的（当前已存在、为空的）`.part` 路径。
 pub fn reserve_part_file(destination: &Path, requested: &str) -> io::Result<(String, PathBuf)> {
+    reserve_identified_part(destination, requested).map(|(name, path, _)| (name, path))
+}
+
+pub(crate) fn reserve_identified_part(
+    destination: &Path,
+    requested: &str,
+) -> io::Result<(String, PathBuf, String)> {
     fs::create_dir_all(destination)?;
     let (stem, suffix) = stem_and_suffix(requested);
 
@@ -68,22 +152,22 @@ pub fn reserve_part_file(destination: &Path, requested: &str) -> io::Result<(Str
         if output_path.exists() {
             continue;
         }
-        match OpenOptions::new()
+        let file = match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&part_path)
         {
-            Ok(_) => {}
+            Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
-        }
+        };
         // 输出文件可能在上述检查和占位 part 文件之间被竞态创建；
         // 丢弃我们的预留并尝试下一个名字。
         if output_path.exists() {
             let _ = fs::remove_file(&part_path);
             continue;
         }
-        return Ok((name, part_path));
+        return Ok((name, part_path, file_identity(&file)?));
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,

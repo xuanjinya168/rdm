@@ -302,10 +302,30 @@ impl DownloadManager {
             .tasks
             .get(task_id)
             .ok_or_else(|| ServiceError::NotFound(task_id.to_string()))?;
-        if delete_file && !task.filename.is_empty() {
-            for path in [task.output_path(), task.part_path()] {
-                if path.is_file() {
-                    let _ = std::fs::remove_file(&path);
+        if delete_file {
+            if let Some((path, identity)) = self.inner.database.task_file(task_id)? {
+                rdm_engine::files::remove_owned_file(&path, &identity).map_err(|err| {
+                    ServiceError::FileRemoval {
+                        path,
+                        reason: err.to_string(),
+                    }
+                })?;
+            } else if task.status == TaskStatus::Completed
+                || !self.inner.database.load_segments(task_id)?.is_empty()
+            {
+                let path = if task.status == TaskStatus::Completed {
+                    task.output_path()
+                } else {
+                    task.part_path()
+                };
+                if path.try_exists().map_err(|e| ServiceError::FileRemoval {
+                    path: path.clone(),
+                    reason: e.to_string(),
+                })? {
+                    return Err(ServiceError::FileRemoval {
+                        path,
+                        reason: "旧任务缺少文件归属记录，请核对文件后手动删除，或仅删记录".into(),
+                    });
                 }
             }
         }
@@ -399,17 +419,48 @@ impl ManagerInner {
     }
 
     /// 为 `task` 派生一个引擎，跟踪其句柄并在完成时回收。
-    fn launch(self: &Arc<Self>, task: DownloadTask) {
-        let (retry_count, connections, proxy, transcode) = {
-            let state = self.state();
-            (
-                state.settings.retry_count.max(0) as u32,
-                task.connections,
-                proxy_from_settings(&state.settings),
-                state.settings.hls_transcode,
-            )
+    fn launch(self: &Arc<Self>, task_id: &str) {
+        let mut state = self.state();
+        if state.stopping
+            || state.engines.len() >= state.settings.max_active_downloads.max(0) as usize
+            || state.engines.contains_key(task_id)
+            || !state
+                .tasks
+                .get(task_id)
+                .is_some_and(|t| t.status == TaskStatus::Queued)
+        {
+            return;
+        }
+        let task = state.tasks[task_id].clone();
+        let retry_count = state.settings.retry_count.max(0) as u32;
+        let transcode = state.settings.hls_transcode;
+        let proxy = proxy_from_settings(&state.settings);
+        let configured = if state.settings.proxy_enabled && !proxy.is_active() {
+            Err(rdm_http::HttpError::InvalidProxy)
+        } else {
+            build_client(task.connections, &proxy)
         };
-        let client = build_client(connections, &proxy).unwrap_or_default();
+        let client = match configured {
+            Ok(client) => client,
+            Err(error) => {
+                let mut task = task;
+                task.status = TaskStatus::Failed;
+                task.updated_at = unix_time();
+                let context = if state.settings.proxy_enabled {
+                    "代理初始化失败"
+                } else {
+                    "下载客户端初始化失败"
+                };
+                task.error = Some(format!("{context}：{error}"));
+                if let Err(err) = self.database.save_task(&task) {
+                    log::error!("Could not persist client initialization failure: {err}");
+                }
+                state.tasks.insert(task.id.clone(), task.clone());
+                drop(state);
+                self.emit(&task, 0.0);
+                return;
+            }
+        };
         let engine = DownloadEngine::new(
             task.clone(),
             Arc::clone(&self.database),
@@ -421,7 +472,8 @@ impl ManagerInner {
         )
         .with_postprocess(self.build_postprocess(transcode));
         let handle = engine.handle();
-        self.state().engines.insert(task.id.clone(), handle);
+        state.engines.insert(task.id.clone(), handle);
+        drop(state);
 
         let inner = Arc::clone(self);
         let task_id = task.id.clone();
@@ -493,21 +545,20 @@ async fn scheduler(inner: Arc<ManagerInner>) {
             if free == 0 {
                 Vec::new()
             } else {
-                let mut queued: Vec<DownloadTask> = state
+                let mut queued: Vec<&DownloadTask> = state
                     .tasks
                     .values()
                     .filter(|task| {
                         task.status == TaskStatus::Queued && !state.engines.contains_key(&task.id)
                     })
-                    .cloned()
                     .collect();
                 queued.sort_by(|a, b| a.created_at.total_cmp(&b.created_at));
                 queued.truncate(free);
-                queued
+                queued.into_iter().map(|task| task.id.clone()).collect()
             }
         };
-        for task in to_launch {
-            inner.launch(task);
+        for task_id in to_launch {
+            inner.launch(&task_id);
         }
         tokio::select! {
             _ = inner.wakeup.notified() => {}
@@ -665,6 +716,16 @@ mod tests {
         assert_eq!(std::fs::read(&output).unwrap(), *data);
         assert!(updates.load(Ordering::SeqCst) > 0);
         manager.shutdown().await;
+        let saved = output.with_extension("original");
+        std::fs::rename(&output, &saved).unwrap();
+        std::fs::write(&output, b"replacement").unwrap();
+        assert!(manager.delete(&task.id, true).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"replacement");
+        assert!(manager.get_task(&task.id).is_some());
+        std::fs::remove_file(&output).unwrap();
+        std::fs::rename(saved, &output).unwrap();
+        assert!(manager.delete(&task.id, true).unwrap());
+        assert!(!output.exists());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -682,7 +743,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn delete_removes_task_and_file() {
+    async fn delete_queued_task_preserves_unowned_files() {
         let dir = tempfile::tempdir().unwrap();
         let manager = idle_manager(dir.path());
         let task = manager
@@ -698,9 +759,56 @@ mod tests {
         wait_for_status(&manager, &task.id, TaskStatus::Paused).await;
 
         std::fs::write(dir.path().join("keep.bin"), b"data").unwrap();
+        std::fs::write(task.part_path(), b"partial").unwrap();
         assert!(manager.delete(&task.id, true).unwrap());
         assert!(manager.get_task(&task.id).is_none());
-        assert!(!dir.path().join("keep.bin").exists());
+        assert_eq!(std::fs::read(task.output_path()).unwrap(), b"data");
+        assert_eq!(std::fs::read(task.part_path()).unwrap(), b"partial");
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn stale_scheduler_candidates_cannot_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = idle_manager(dir.path());
+        let task = manager
+            .add_download("http://127.0.0.1:1/test", dir.path(), None, "", "")
+            .unwrap();
+        manager.pause(&task.id).unwrap();
+        manager.inner.state().settings.max_active_downloads = 1;
+        manager.inner.launch(&task.id);
+        assert!(manager.inner.state().engines.is_empty());
+        manager.delete(&task.id, false).unwrap();
+        manager.inner.launch(&task.id);
+        assert!(manager.inner.state().engines.is_empty());
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn invalid_proxy_fails_before_download_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = idle_manager(dir.path());
+        let base = start_server(Arc::new(vec![42; 512])).await;
+        let mut settings = manager.settings();
+        settings.max_active_downloads = 1;
+        settings.proxy_enabled = true;
+        settings.proxy_url = "invalid proxy".into();
+        manager.update_settings(settings.clone());
+        let task = manager
+            .add_download(&format!("{base}/file"), dir.path(), None, "", "")
+            .unwrap();
+        let failed = wait_for_status(&manager, &task.id, TaskStatus::Failed).await;
+        assert!(failed.error.unwrap().contains("代理初始化失败"));
+        assert!(manager
+            .inner
+            .database
+            .task_file(&task.id)
+            .unwrap()
+            .is_none());
+        settings.proxy_enabled = false;
+        manager.update_settings(settings);
+        manager.start(&task.id).unwrap();
+        wait_for_status(&manager, &task.id, TaskStatus::Completed).await;
         manager.shutdown().await;
     }
 

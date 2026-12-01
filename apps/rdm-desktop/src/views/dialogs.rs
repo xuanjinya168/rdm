@@ -470,6 +470,16 @@ impl RdmApp {
                     if primary_btn(ui, "关闭", p).clicked() {
                         close = true;
                     }
+                    if task
+                        .error
+                        .as_deref()
+                        .is_some_and(|e| e.starts_with("代理初始化失败"))
+                        && soft_btn(ui, "打开代理设置", p).clicked()
+                    {
+                        self.settings_draft.section = crate::app::SettingsSection::Network;
+                        self.open_settings_page();
+                        close = true;
+                    }
                     if soft_btn(ui, "打开目录", p).clicked() {
                         reveal = true;
                     }
@@ -500,12 +510,7 @@ impl RdmApp {
         let mut decision: Option<Option<bool>> = None;
 
         let backdrop_clicked = show_modal_backdrop(ctx, "delete_modal_backdrop", p, 450.0, |ui| {
-            if modal_header(
-                ui,
-                &title,
-                "是否同时删除已下载的本地文件？「仅删记录」会保留磁盘文件。",
-                p,
-            ) {
+            if modal_header(ui, &title, "默认仅删除任务记录。", p) {
                 decision = Some(None);
             }
 
@@ -544,13 +549,16 @@ impl RdmApp {
             ui.add_space(12.0);
             hairline_divider(ui, p);
             ui.add_space(8.0);
+            ui.checkbox(&mut self.delete_with_files, "同时删除此任务创建的本地文件");
             aligned_row(ui, 32.0, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if danger_btn(ui, "删除文件", p).clicked() {
-                        decision = Some(Some(true));
-                    }
-                    if soft_btn(ui, "仅删记录", p).clicked() {
-                        decision = Some(Some(false));
+                    let confirm = if self.delete_with_files {
+                        danger_btn(ui, "删除记录及文件", p)
+                    } else {
+                        primary_btn(ui, "仅删记录", p)
+                    };
+                    if confirm.clicked() {
+                        decision = Some(Some(self.delete_with_files));
                     }
                     if soft_btn(ui, "取消", p).clicked() {
                         decision = Some(None);

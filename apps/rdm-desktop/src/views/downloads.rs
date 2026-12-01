@@ -144,12 +144,25 @@ impl RdmApp {
         });
 
         // 主任务表 Bento 卡片
-        let visible = self.visible_tasks();
+        let mut visible = self.visible_indices();
         let counts = count_tasks(&self.tasks);
         let selected_count = self.selected.len();
-        let start_enabled = !self.targets(can_start).is_empty();
-        let pause_enabled = !self.targets(can_pause).is_empty();
-        let delete_enabled = !self.targets(can_delete).is_empty();
+        let mut start_enabled = false;
+        let mut pause_enabled = false;
+        let mut delete_enabled = false;
+        for &index in &visible {
+            let task = &self.tasks[index];
+            let targeted = if self.selected.is_empty() {
+                self.focused.as_ref() == Some(&task.id)
+            } else {
+                self.selected.contains(&task.id)
+            };
+            if targeted {
+                start_enabled |= can_start(task);
+                pause_enabled |= can_pause(task);
+                delete_enabled |= can_delete(task);
+            }
+        }
         let reveal_enabled = self.focused.is_some() && selected_count == 0;
         let completed_count = counts[2];
 
@@ -200,6 +213,7 @@ impl RdmApp {
                         .clicked()
                     {
                         self.clear_completed();
+                        visible = self.visible_indices();
                     }
                     if ui
                         .add_enabled_ui(reveal_enabled, |ui| chip_btn(ui, "打开目录", p, false))
@@ -254,6 +268,7 @@ impl RdmApp {
                     self.filter = next_filter;
                     self.selected.clear();
                     self.prune_hidden_selection();
+                    visible = self.visible_indices();
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -261,6 +276,7 @@ impl RdmApp {
                     if !self.task_search.is_empty() && chip_btn(ui, "清空", p, false).clicked() {
                         self.task_search.clear();
                         self.prune_hidden_selection();
+                    visible = self.visible_indices();
                     }
                     let search_w = ui.available_width().clamp(140.0, 220.0);
                     let search_resp = search_input(
@@ -272,6 +288,7 @@ impl RdmApp {
                     );
                     if search_resp.changed() {
                         self.prune_hidden_selection();
+                    visible = self.visible_indices();
                     }
                 });
             });
@@ -280,9 +297,7 @@ impl RdmApp {
             hairline_divider(ui, p);
 
             // 表头
-            let visible_ids: Vec<String> = visible.iter().map(|t| t.id.clone()).collect();
-            let mut all_selected =
-                !visible_ids.is_empty() && visible_ids.iter().all(|id| self.selected.contains(id));
+            let mut all_selected = !visible.is_empty() && visible.iter().all(|&i| self.selected.contains(&self.tasks[i].id));
 
             let col_check = 28.0;
             let col_size = 90.0;
@@ -319,7 +334,8 @@ impl RdmApp {
                     Layout::centered_and_justified(egui::Direction::LeftToRight),
                     |ui| {
                         if ui.checkbox(&mut all_selected, "").changed() {
-                            for id in &visible_ids {
+                            for &index in &visible {
+                                let id = &self.tasks[index].id;
                                 if all_selected {
                                     self.selected.insert(id.clone());
                                 } else {
@@ -346,7 +362,7 @@ impl RdmApp {
                 .id_salt("rdm_task_scroll")
                 .max_height(list_h)
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
+                .show_viewport(ui, |ui, viewport| {
                     if visible.is_empty() {
                         ui.add_space(48.0);
                         ui.vertical_centered(|ui| {
@@ -366,6 +382,7 @@ impl RdmApp {
                                 if soft_btn(ui, "清空搜索", p).clicked() {
                                     self.task_search.clear();
                                     self.prune_hidden_selection();
+                    visible = self.visible_indices();
                                 }
                             } else {
                                 ui.label(
@@ -386,11 +403,24 @@ impl RdmApp {
                             }
                         });
                     } else {
-                        for task in &visible {
-                            if let Some(act) = self.render_task_row(ui, task, p, &cols) {
-                                pending_action = Some(act);
+                        let spacing = ui.spacing().item_spacing.y;
+                        let mut offset = 0.0;
+                        let mut first = true;
+                        for &index in &visible {
+                            let task = &self.tasks[index];
+                            let height = task_row_height(task);
+                            if offset + height >= viewport.top() && offset <= viewport.bottom() {
+                                if first {
+                                    ui.add_space(offset);
+                                    first = false;
+                                }
+                                let task = task.clone();
+                                let action = ui.push_id(&task.id, |ui| self.render_task_row(ui, &task, p, &cols)).inner;
+                                if action.is_some() { pending_action = action; }
                             }
+                            offset += height + spacing;
                         }
+                        ui.set_min_height(offset - spacing);
                     }
                 });
         });
@@ -435,7 +465,7 @@ impl RdmApp {
         cols: &ColWidths,
     ) -> Option<RowAction> {
         let has_error = task.error.as_deref().is_some_and(|e| !e.is_empty());
-        let row_h = if has_error { 56.0 } else { 44.0 };
+        let row_h = task_row_height(task);
         let full_w = ui.available_width().max(1.0);
         let focused = self.focused.as_deref() == Some(task.id.as_str());
         let mut is_selected = self.selected.contains(&task.id);
@@ -713,6 +743,14 @@ impl RdmApp {
         });
 
         action
+    }
+}
+
+fn task_row_height(task: &DownloadTask) -> f32 {
+    if task.error.as_deref().is_some_and(|e| !e.is_empty()) {
+        56.0
+    } else {
+        44.0
     }
 }
 

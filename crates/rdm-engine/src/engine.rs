@@ -24,7 +24,7 @@ use rdm_http::{
 use rdm_storage::DownloadDatabase;
 
 use crate::error::EngineError;
-use crate::files::{publish_part_file, reserve_part_file};
+use crate::files::{publish_part_file, reserve_identified_part};
 use crate::hls::{self, ByteRange, MediaPlaylist, Playlist};
 use crate::postprocess::{self, PostProcess};
 use crate::rate_limit::RateLimiter;
@@ -524,6 +524,30 @@ impl EngineInner {
             .map_err(|_| EngineError::Download("HLS playlist is not valid UTF-8".into()))
     }
 
+    fn publish_output(&self, task: &mut DownloadTask) -> Result<(), EngineError> {
+        let (path, identity) = self
+            .database
+            .task_file(&task.id)?
+            .ok_or_else(|| EngineError::Download("缺少下载文件归属记录".into()))?;
+        if path != task.part_path()
+            || crate::files::file_identity(&std::fs::File::open(path)?)? != identity
+        {
+            return Err(EngineError::Download(
+                "临时文件已被替换，无法发布下载".into(),
+            ));
+        }
+        publish_part_file(task)?;
+        self.database
+            .record_task_file(&task.id, &task.output_path(), &identity)?;
+        Ok(())
+    }
+
+    fn record_task_file(&self, id: &str, path: &Path) -> Result<(), EngineError> {
+        let id_on_disk = crate::files::file_identity(&std::fs::File::open(path)?)?;
+        self.database.record_task_file(id, path, &id_on_disk)?;
+        Ok(())
+    }
+
     fn prepare_hls_task(
         &self,
         playlist_url: &str,
@@ -537,7 +561,8 @@ impl EngineInner {
         };
         self.database.save_segments(&task_id, &[])?;
         let requested = hls_output_filename(playlist_url, requested_filename, fmp4);
-        let (name, _) = reserve_part_file(Path::new(&destination), &requested)?;
+        let (name, path, identity) = reserve_identified_part(Path::new(&destination), &requested)?;
+        self.database.record_task_file(&task_id, &path, &identity)?;
         {
             let mut st = self.state();
             st.task.filename = name;
@@ -827,12 +852,16 @@ impl EngineInner {
             (st.task.destination.clone(), st.task.filename.clone())
         };
         let mp4_name = with_replaced_extension(&raw_name, "mp4");
-        let (reserved, mp4_part) = reserve_part_file(Path::new(&destination), &mp4_name)?;
+        let (reserved, mp4_part, identity) =
+            reserve_identified_part(Path::new(&destination), &mp4_name)?;
 
         match postprocess::finalize(post, &raw_part, &mp4_part, fmp4).await {
             Ok(true) => {
                 let mp4_size = std::fs::metadata(&mp4_part).map(|m| m.len()).unwrap_or(0);
                 let _ = std::fs::remove_file(&raw_part);
+                let task_id = self.state().task.id.clone();
+                self.database
+                    .record_task_file(&task_id, &mp4_part, &identity)?;
                 self.state().task.filename = reserved;
                 Ok(mp4_size)
             }
@@ -875,7 +904,7 @@ impl EngineInner {
         }
 
         let mut task = self.state().task.clone();
-        publish_part_file(&mut task)?;
+        self.publish_output(&mut task)?;
         {
             let mut st = self.state();
             st.task.filename = task.filename;
@@ -929,7 +958,18 @@ impl EngineInner {
             std::fs::create_dir_all(parent)?;
         }
         let part_exists = part_path.exists();
-        let can_resume = probe.supports_ranges
+        let recorded = self.database.task_file(&task_id)?;
+        let owns_part = if let Some((path, identity)) = recorded {
+            path == part_path
+                && std::fs::File::open(&part_path)
+                    .and_then(|file| crate::files::file_identity(&file))
+                    .is_ok_and(|id| id == identity)
+        } else {
+            // Existing pre-migration resumable tasks used their persisted segment map.
+            !existing.is_empty() && filename == self.state().task.filename
+        };
+        let can_resume = owns_part
+            && probe.supports_ranges
             && !output_path.exists()
             && part_exists
             && !existing.is_empty()
@@ -941,15 +981,18 @@ impl EngineInner {
             );
 
         if can_resume {
+            self.record_task_file(&task_id, &part_path)?;
             self.state().resume_segments = existing;
         } else {
             self.database.save_segments(&task_id, &[])?;
             self.state().task.downloaded = 0;
-            if part_exists && !existing.is_empty() {
-                let _ = std::fs::remove_file(&part_path);
+            if part_exists && owns_part {
+                std::fs::remove_file(&part_path)?;
             }
             let current_filename = self.state().task.filename.clone();
-            let (name, _) = reserve_part_file(Path::new(&destination), &current_filename)?;
+            let (name, path, identity) =
+                reserve_identified_part(Path::new(&destination), &current_filename)?;
+            self.database.record_task_file(&task_id, &path, &identity)?;
             let mut st = self.state();
             st.task.filename = name;
             st.resume_segments = Vec::new();
@@ -1359,7 +1402,7 @@ impl EngineInner {
         }
 
         let mut task = self.state().task.clone();
-        publish_part_file(&mut task)?;
+        self.publish_output(&mut task)?;
         {
             let mut st = self.state();
             st.task.filename = task.filename;

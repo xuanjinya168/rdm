@@ -161,6 +161,34 @@ impl DownloadDatabase {
         })
     }
 
+    pub fn record_task_file(
+        &self,
+        id: &str,
+        path: &std::path::Path,
+        identity: &str,
+    ) -> Result<(), StoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO task_files(task_id,path,identity) VALUES (?1,?2,?3)",
+                params![id, path.to_string_lossy(), identity],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn task_file(&self, id: &str) -> Result<Option<(PathBuf, String)>, StoreError> {
+        use rusqlite::OptionalExtension;
+        self.with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT path,identity FROM task_files WHERE task_id=?1",
+                    [id],
+                    |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
+
     /// 删除一个任务；其分段会通过外键级联删除。
     pub fn delete_task(&self, task_id: &str) -> Result<(), StoreError> {
         self.with_conn(|conn| {

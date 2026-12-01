@@ -155,6 +155,7 @@ pub struct RdmApp {
     pub add_dialog: Option<AddDialogState>,
     pub sniffed: Option<SniffedUi>,
     pub detail_task_id: Option<String>,
+    pub delete_with_files: bool,
     pub delete_targets: Vec<DownloadTask>,
     pub settings_draft: SettingsDraft,
     pub proxy_dirty: bool,
@@ -215,6 +216,7 @@ impl RdmApp {
             add_dialog: None,
             sniffed: None,
             detail_task_id: None,
+            delete_with_files: false,
             delete_targets: Vec::new(),
             settings_draft,
             proxy_dirty: false,
@@ -424,31 +426,36 @@ impl RdmApp {
         Ok(())
     }
 
-    pub fn visible_tasks(&self) -> Vec<DownloadTask> {
+    pub fn visible_indices(&self) -> Vec<usize> {
         let needle = self.task_search.trim().to_lowercase();
         let mut tasks: Vec<_> = self
             .tasks
             .iter()
-            .filter(|task| matches_filter(task, self.filter))
-            .filter(|task| {
+            .enumerate()
+            .filter(|(_, task)| matches_filter(task, self.filter))
+            .filter(|(_, task)| {
                 if needle.is_empty() {
                     return true;
                 }
                 display_name(task).to_lowercase().contains(&needle)
                     || task.url.to_lowercase().contains(&needle)
             })
-            .cloned()
+            .map(|(index, _)| index)
             .collect();
-        tasks.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
+        tasks.sort_by(|&a, &b| {
+            self.tasks[b]
+                .created_at
+                .total_cmp(&self.tasks[a].created_at)
+        });
         tasks
     }
 
     /// UX-03：切换筛选或搜索后仅保留当前可见任务的选择态，杜绝误删隐藏任务。
     pub fn prune_hidden_selection(&mut self) {
         let visible_ids: HashSet<String> = self
-            .visible_tasks()
+            .visible_indices()
             .into_iter()
-            .map(|task| task.id)
+            .map(|i| self.tasks[i].id.clone())
             .collect();
         self.selected.retain(|id| visible_ids.contains(id));
         if self
@@ -510,9 +517,9 @@ impl RdmApp {
 
     pub fn targets(&self, can: fn(&DownloadTask) -> bool) -> Vec<String> {
         let visible_ids: HashSet<String> = self
-            .visible_tasks()
+            .visible_indices()
             .into_iter()
-            .map(|task| task.id)
+            .map(|i| self.tasks[i].id.clone())
             .collect();
         let pool = if self.selected.is_empty() {
             self.focused_task().into_iter().collect::<Vec<_>>()
@@ -552,19 +559,21 @@ impl RdmApp {
             self.show_toast("请先暂停或取消任务再删除。");
             return;
         }
+        self.delete_with_files = false;
         self.delete_targets = deletable;
     }
 
     pub fn confirm_delete(&mut self, with_file: bool) {
         let targets = std::mem::take(&mut self.delete_targets);
         let mut removed = HashSet::new();
-        let mut failed = 0;
+        let mut errors = Vec::new();
         for task in targets {
             match self.manager.delete(&task.id, with_file) {
                 Ok(true) => {
                     removed.insert(task.id);
                 }
-                _ => failed += 1,
+                Ok(false) => errors.push(format!("{} 仍在进行中", display_name(&task))),
+                Err(err) => errors.push(err.to_string()),
             }
         }
         self.tasks.retain(|task| !removed.contains(&task.id));
@@ -579,8 +588,8 @@ impl RdmApp {
         {
             self.detail_task_id = None;
         }
-        if failed > 0 {
-            self.show_toast(format!("{failed} 个任务删除失败或仍在进行中。"));
+        if let Some(first) = errors.first() {
+            self.show_toast(format!("{} 个任务删除失败。{first}", errors.len()));
         } else if !removed.is_empty() {
             self.show_toast(if with_file {
                 "已删除任务及本地文件"
@@ -946,6 +955,9 @@ impl RdmApp {
     }
 
     fn apply_progress(&mut self, task: DownloadTask, speed: f64) {
+        if self.manager.get_task(&task.id).is_none() {
+            return;
+        }
         let previous = self
             .tasks
             .iter()
@@ -1024,9 +1036,9 @@ impl RdmApp {
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete))
         {
             let visible_ids: HashSet<String> = self
-                .visible_tasks()
+                .visible_indices()
                 .into_iter()
-                .map(|task| task.id)
+                .map(|i| self.tasks[i].id.clone())
                 .collect();
             let targets: Vec<_> = if self.selected.is_empty() {
                 self.focused_task().into_iter().collect()
