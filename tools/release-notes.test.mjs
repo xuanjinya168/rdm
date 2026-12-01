@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import {
   DEFAULT_ASSETS,
   assetsFromDir,
   buildNotes,
+  collectTags,
   extractSection,
   parseSections,
   resolveCompareBase,
@@ -167,6 +169,48 @@ test("tagsFromGit 在非 git 目录下返回空数组而不抛错", () => {
   const dir = mkdtempSync(join(tmpdir(), "rdm-nogit-"));
   try {
     assert.deepEqual(tagsFromGit(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("collectTags 在本地已含更早版本时不再联网", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rdm-collect-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "t@t"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "t"], { cwd: dir });
+    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "x"], { cwd: dir });
+    execFileSync("git", ["tag", "v1.0.0"], { cwd: dir });
+    execFileSync("git", ["tag", "v2.0.0"], { cwd: dir });
+
+    const sections = [{ version: "2.0.0" }, { version: "1.0.0" }];
+    const collected = collectTags({ cwd: dir, sections, version: "2.0.0", repo: "invalid/repo" });
+    assert.equal(collected.unresolved, false);
+    assert.ok(collected.tags.includes("v1.0.0"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("collectTags 在浅克隆且无网络时标记 unresolved，而不是静默降级", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rdm-shallow-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "t@t"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "t"], { cwd: dir });
+    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "x"], { cwd: dir });
+    // 只有当前 tag，缺少更早版本 —— 正是 CI 浅克隆的行为。
+    execFileSync("git", ["tag", "v2.0.0"], { cwd: dir });
+
+    const sections = [{ version: "2.0.0" }, { version: "1.0.0" }];
+    const collected = collectTags({
+      cwd: dir,
+      sections,
+      version: "2.0.0",
+      repo: "invalid/repo/does-not-exist",
+    });
+    assert.equal(collected.unresolved, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

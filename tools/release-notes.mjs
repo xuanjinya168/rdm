@@ -101,7 +101,31 @@ export function assetsFromDir(dir) {
   return names;
 }
 
-/** 读取本地 tag 列表；取不到时返回空数组，让调用方回退。 */
+/**
+ * 汇总可用的 tag 列表：本地优先，本地缺少候选版本时再问远端。
+ *
+ * 返回 `{ tags, unresolved }`；`unresolved` 为 true 表示拿不到可信的 tag 信息，
+ * 此时应显式降级并告警，而不是悄悄生成一个 commits 链接。
+ */
+export function collectTags({ cwd, repo = DEFAULT_REPO, sections = [], version = "" } = {}) {
+  const local = tagsFromGit(cwd);
+  const index = sections.findIndex((section) => section.version === version);
+  const earlier = index >= 0 ? sections.slice(index + 1).map((section) => section.version) : [];
+  const normalize = (tag) => String(tag).trim().replace(/^v/, "");
+  const localSet = new Set(local.map(normalize));
+
+  // 本地已包含任一个更早版本，说明 tag 信息够用（浅克隆只带当前 tag）。
+  if (earlier.some((candidate) => localSet.has(candidate))) {
+    return { tags: local, unresolved: false };
+  }
+
+  const remote = tagsFromRemote({ cwd, repo });
+  if (remote.length === 0) {
+    return { tags: local, unresolved: true };
+  }
+  return { tags: [...new Set([...local, ...remote])], unresolved: false };
+}
+
 export function tagsFromGit(cwd) {
   try {
     const output = execFileSync("git", ["tag", "--list"], { cwd, encoding: "utf8" });
@@ -112,6 +136,39 @@ export function tagsFromGit(cwd) {
   } catch {
     return [];
   }
+}
+
+/**
+ * 读取可用于 compare 的 tag 列表。
+ *
+ * 浅克隆（默认 `fetch-depth: 1`）只包含当前 tag，会让 compare 基线误判为缺失并降级成
+ * commits 链接。因此当本地 tag 数量不足或缺少候选版本时，改问远端。
+ */
+export function tagsFromRemote({ cwd, repo = DEFAULT_REPO, timeout = 20_000 } = {}) {
+  const candidates = [
+    ["git", ["ls-remote", "--tags", "--refs", "origin"]],
+    ["git", ["ls-remote", "--tags", "--refs", `https://github.com/${repo}.git`]],
+  ];
+  for (const [command, args] of candidates) {
+    try {
+      const output = execFileSync(command, args, {
+        cwd,
+        encoding: "utf8",
+        timeout,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const tags = output
+        .split(/\r?\n/)
+        .map((line) => line.split("\t")[1])
+        .filter(Boolean)
+        .map((ref) => ref.replace(/^refs\/tags\//, "").replace(/\^\{\}$/, ""))
+        .filter(Boolean);
+      if (tags.length > 0) return tags;
+    } catch {
+      // 离线或没有权限时继续尝试下一种方式。
+    }
+  }
+  return [];
 }
 
 /** 生成完整 Release 说明：CHANGELOG 小节 + 产物下载表 + 对比链接。 */
@@ -177,7 +234,15 @@ function main(argv) {
   const { body, sections } = extractSection(changelog, version);
 
   // 对比基线：优先显式 --from，其次用真实 tag 过滤 CHANGELOG 小节。
-  const tags = options.tags.length > 0 ? options.tags : tagsFromGit(root);
+  // 浅克隆或离线时拿不到可信 tag 信息，此时明确告警而不是静默降级。
+  let tags = options.tags;
+  if (tags.length === 0) {
+    const collected = collectTags({ cwd: root, repo: options.repo, sections, version });
+    tags = collected.tags;
+    if (collected.unresolved) {
+      console.warn("警告：无法获取仓库 tag 列表，完整变更链接降级为 commits 链接。");
+    }
+  }
   const compareBase = resolveCompareBase({ sections, version, tags, from: options.from });
 
   // 资产列表：优先取构建目录的真实文件名，避免说明里出现不存在的链接。

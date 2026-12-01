@@ -14,6 +14,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Release 说明要按真实存在的 tag 选择 compare 基线，浅克隆只带当前 tag。
+          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
         with:
