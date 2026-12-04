@@ -8,6 +8,10 @@ license = "MIT"
 publish = false
 description = "RDM 桌面应用（eframe / egui）"
 
+[lints.clippy]
+# 独立 workspace，无法继承根 workspace 的 lints，因此在此单独声明。
+await_holding_lock = "deny"
+
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
 rdm-domain = { path = "../../crates/rdm-domain" }

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "RDM 的分段下载引擎:限速、.part 文件管理与异步下载循环。"
 
+[lints]
+workspace = true
+
 [dependencies]
 rdm-domain.workspace = true
 rdm-storage.workspace = true

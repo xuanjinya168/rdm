@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "RDM 的 HTTP 层:共享的 reqwest 客户端、URL 探测与下载 Provider。"
 
+[lints]
+workspace = true
+
 [dependencies]
 rdm-domain.workspace = true
 reqwest.workspace = true

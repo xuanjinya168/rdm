@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "RDM 的领域类型:任务、分段、校验与设置。"
 
+[lints]
+workspace = true
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -18,3 +21,4 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+toml.workspace = true

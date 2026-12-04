@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "RDM 的下载编排:任务队列、调度器与生命周期控制。"
 
+[lints]
+workspace = true
+
 [dependencies]
 rdm-domain.workspace = true
 rdm-storage.workspace = true

@@ -6,7 +6,8 @@ use rusqlite::Connection;
 
 use crate::error::StoreError;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 4;
+/// 当前代码库能识别的最高 schema 版本，等于迁移步骤数。
+pub const LATEST_SCHEMA_VERSION: i64 = MIGRATION_COUNT as i64;
 
 fn create_initial_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -89,6 +90,10 @@ const MIGRATIONS: &[fn(&Connection) -> rusqlite::Result<()>] = &[
         conn.execute_batch("CREATE TABLE IF NOT EXISTS task_files (task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, path TEXT NOT NULL, identity TEXT NOT NULL)")
     },
 ];
+
+/// 迁移步骤的总数；步骤 `i`（从 0 起）把数据库推进到版本 `i + 1`。
+/// [`LATEST_SCHEMA_VERSION`] 由它推导，新增迁移时二者不会脱节。
+pub const MIGRATION_COUNT: usize = MIGRATIONS.len();
 
 /// 将 `conn` 升级至 [`LATEST_SCHEMA_VERSION`]，仅应用比其当前
 /// `user_version` 更新的步骤。对于由未来更高 schema 版本写入的
